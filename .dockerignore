@@ -1,0 +1,14 @@
+**
+!package.json
+!package-lock.json
+!index.html
+!vite.config.ts
+!tsconfig*.json
+!src/
+!src/**
+!server/
+!server/**
+!docs/
+!docs/stroke-data.js
+!course/
+!course/pilot.json

@@ -1,0 +1,22 @@
+services:
+  hiyori:
+    build: .
+    ports:
+      - "${PORT:-3000}:3000"
+    environment:
+      HOST: 0.0.0.0
+      PORT: 3000
+      DATA_DIR: /app/data
+      ADMIN_USERNAME: ${ADMIN_USERNAME:-}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+      APP_ORIGIN: ${APP_ORIGIN:-}
+      SECURE_COOKIES: ${SECURE_COOKIES:-}
+      LEARNING_TIME_ZONE: ${LEARNING_TIME_ZONE:-Asia/Shanghai}
+    volumes:
+      - ${HIYORI_DATA_DIR:-./data}:/app/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
