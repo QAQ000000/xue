@@ -7,6 +7,17 @@ function copyPackage(source, destination) {
   const result = validatePackage(source)
   if (!result.ok) throw new Error(result.errors.join('\n'))
   const target = path.resolve(destination, result.manifest.courseId, result.manifest.stageId)
+  const currentManifest = path.join(target, 'manifest.json')
+  if (fs.existsSync(currentManifest)) {
+    try {
+      const current = JSON.parse(fs.readFileSync(currentManifest, 'utf8'))
+      if (Number.isInteger(current.version) && current.version >= result.manifest.version) {
+        throw new Error(`目标课程已是 v${current.version}，拒绝重复或降级导入 v${result.manifest.version}`)
+      }
+    } catch (error) {
+      if (error.message.startsWith('目标课程已是')) throw error
+    }
+  }
   const temp = `${target}.incoming-${process.pid}`
   fs.rmSync(temp, { recursive: true, force: true })
   fs.mkdirSync(path.dirname(target), { recursive: true })
