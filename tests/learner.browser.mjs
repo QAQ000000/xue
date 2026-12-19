@@ -10,6 +10,7 @@ const { createApp } = await tsImport('../server/src/app.ts', import.meta.url)
 const dataDir = await mkdtemp(join(tmpdir(), 'hiyori-browser-'))
 const admin = { username: 'browser-admin', password: 'isolated-browser-admin' }
 const username = `browser_${Date.now()}`
+const nickname = 'MobileLayoutRegressionTest123456'
 const password = 'isolated-browser-test'
 const importedTrace = 'M18 32C48 28 62 20 87 14'
 const errors = []
@@ -38,6 +39,33 @@ async function drawGuide(page) {
     for (const point of points.slice(1)) await page.mouse.move(point.x, point.y)
     await page.mouse.up()
   }
+}
+
+async function checkMobileRoad(page) {
+  await page.waitForFunction(() => {
+    const path = document.querySelector('.road path')
+    const nodes = document.querySelectorAll('.path .node')
+    if (!path?.getAttribute('d') || nodes.length < 2) return false
+    const matrix = path.getScreenCTM()
+    return [nodes[0], nodes[nodes.length - 1]].every((node, index) => {
+      const point = path.getPointAtLength(index ? path.getTotalLength() : 0).matrixTransform(matrix)
+      const box = node.getBoundingClientRect()
+      return Math.hypot(point.x - box.left - box.width / 2, point.y - box.top - box.height / 2) < 1
+    })
+  })
+}
+
+async function checkMobileProgress(page) {
+  const progress = page.locator('.lesson-progress')
+  const layout = await progress.evaluate(node => {
+    const centers = [...node.children].map(child => {
+      const rect = child.getBoundingClientRect()
+      return rect.top + rect.height / 2
+    })
+    return { rowOffset: Math.max(...centers) - Math.min(...centers), barWidth: node.querySelector('progress').clientWidth }
+  })
+  assert.ok(layout.rowOffset < 1, 'exit, progress and count share one row')
+  assert.ok(layout.barWidth > 60, 'progress bar remains visible')
 }
 
 async function checkSpellingKeyboard(page, textbox, answer) {
@@ -239,7 +267,7 @@ try {
   await page.getByRole('button', { name: '开始学习' }).click()
   await page.getByRole('button', { name: '注册账号' }).click()
   await page.getByRole('textbox', { name: '账号' }).fill(username)
-  await page.getByRole('textbox', { name: '昵称' }).fill('浏览器验收')
+  await page.getByRole('textbox', { name: '昵称' }).fill(nickname)
   await page.getByLabel('密码').fill(password)
   await page.getByRole('button', { name: '注册', exact: true }).click()
   await page.getByRole('heading', { name: '跟着描一描' }).waitFor()
@@ -278,15 +306,28 @@ try {
   await phone.getByRole('textbox', { name: '账号' }).fill(username)
   await phone.getByLabel('密码').fill(password)
   await phone.getByRole('button', { name: '登录', exact: true }).click()
-  await phone.getByRole('heading', { name: '浏览器验收' }).waitFor()
+  await phone.getByRole('heading', { name: nickname }).waitFor()
   await phone.getByRole('heading', { name: '本周打卡' }).waitFor()
   assert.equal(await phone.locator('header nav').evaluate(node => getComputedStyle(node).position), 'fixed')
   assert.equal(await phone.locator('header nav button').count(), 4)
+  await phone.setViewportSize({ width: 320, height: 720 })
+  assert.equal(await phone.evaluate(() => document.documentElement.scrollWidth), 320)
   await phone.getByRole('button', { name: '首页', exact: true }).click()
+  await checkMobileRoad(phone)
+  await phone.setViewportSize({ width: 390, height: 844 })
+  await checkMobileRoad(phone)
+  await phone.setViewportSize({ width: 320, height: 720 })
   await phone.getByRole('button', { name: '继续学习' }).click()
   await phone.locator('.lesson-progress').getByText(/^2 \/ /).waitFor()
+  await checkMobileProgress(phone)
+  assert.equal(await phone.evaluate(() => document.documentElement.scrollWidth), 320)
   await phone.getByRole('button', { name: '退出', exact: true }).click()
   await phone.getByRole('button', { name: '50音', exact: true }).click()
+  const chartTabs = await phone.locator('.chart-heading button').evaluateAll(tabs => tabs.map(tab => tab.getBoundingClientRect().toJSON()))
+  assert.equal(chartTabs[0].top, chartTabs[1].top)
+  assert.equal(chartTabs[0].height, chartTabs[1].height)
+  assert.ok(chartTabs[0].height >= 44)
+  await phone.setViewportSize({ width: 390, height: 844 })
   await phone.getByRole('button', { name: '片假名' }).click()
   await phone.getByRole('button', { name: 'ア a', exact: true }).click()
   await phone.getByRole('dialog', { name: 'ア' }).waitFor()
@@ -311,6 +352,7 @@ try {
   await page.getByText(/首次正确率/).waitFor()
   await page.getByRole('button', { name: '返回地图' }).click()
   await page.getByRole('button', { name: /补充学习.*2 项/ }).waitFor()
+  await checkMobileRoad(page)
   await page.getByRole('button', { name: '开始学习' }).click()
   await page.getByRole('heading', { name: /先认识这个假名|跟着描一描/ }).waitFor()
   assert.match(await page.locator('.lesson .card').innerText(), /さ · sa/)

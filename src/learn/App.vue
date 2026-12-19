@@ -581,17 +581,36 @@ async function afterFinish() {
   ])
 }
 
-const road = computed(() => {
-  const count = course.value?.lessons.length ?? 0
-  const paths = ['M112 62']
-  for (let index = 1; index < count; index++) {
-    const previous = (index - 1) * 124 + 62
-    const x = index % 2 ? 207 : 112
-    const start = index % 2 ? 112 : 207
-    paths.push(`C${start} ${previous + 62} ${x} ${previous + 62} ${x} ${previous + 124}`)
+const lessonMap = ref<HTMLElement>()
+const road = ref('')
+watch([lessonMap, () => course.value?.lessons], ([element], _, onCleanup) => {
+  road.value = ''
+  if (!element) return
+  const map = element
+  const nodes = [...map.querySelectorAll('.node')]
+  if (nodes.length < 2) return
+
+  function drawRoad() {
+    const origin = map.getBoundingClientRect()
+    const centers = nodes.map(node => {
+      const box = node.getBoundingClientRect()
+      return { x: box.left - origin.left + box.width / 2, y: box.top - origin.top + box.height / 2 }
+    })
+    const [first, ...rest] = centers
+    const segments = rest.map(({ x, y }, index) => {
+      const previous = centers[index]
+      const middle = (previous.y + y) / 2
+      return `C${previous.x} ${middle} ${x} ${middle} ${x} ${y}`
+    })
+    road.value = [`M${first.x} ${first.y}`, ...segments].join(' ')
   }
-  return { d: paths.join(' '), viewBox: `0 0 500 ${Math.max(count, 1) * 124}` }
-})
+
+  const observer = new ResizeObserver(drawRoad)
+  observer.observe(map)
+  map.querySelectorAll('.stop').forEach(stop => observer.observe(stop))
+  onCleanup(() => observer.disconnect())
+  drawRoad()
+}, { flush: 'post' })
 
 watch(() => question.value && run.value && !run.value.transition
   ? [run.value.id, run.value.round, run.value.cursor].join(':') : '', key => {
@@ -763,8 +782,8 @@ onMounted(() => {
         <p v-if="updatedCourse" class="status muted" role="status">课程已更新，学习记录已保留。</p>
         <p v-if="loading" class="status">正在加载课程…</p>
         <div v-else-if="loadError" class="status"><p role="alert">{{ loadError }}</p><button class="soft" type="button" @click="load">重新加载</button></div>
-        <div v-else-if="course?.lessons.length" class="path" :aria-busy="busy">
-          <svg class="road" :viewBox="road.viewBox" preserveAspectRatio="none" aria-hidden="true"><path :d="road.d" fill="none" stroke="#d4e4dc" stroke-dasharray="6 14" stroke-linecap="round" stroke-width="8"/></svg>
+        <div v-else-if="course?.lessons.length" ref="lessonMap" class="path" :aria-busy="busy">
+          <svg class="road" aria-hidden="true"><path :d="road" fill="none" stroke="#d4e4dc" stroke-dasharray="6 14" stroke-linecap="round" stroke-width="8"/></svg>
           <div v-for="(item, index) in course.lessons" :key="item.id" class="stop">
             <button class="node" :class="{ done: completed.includes(item.id), current: !completed.includes(item.id) && unlocked(item) }" :disabled="busy || !unlocked(item)" :aria-label="`第 ${index + 1} 关 ${item.title}`" type="button" @click="start(item.id)">{{ completed.includes(item.id) ? '✓' : lessonCards(item).map(glyph)[0] ?? index + 1 }}</button>
             <div><small>第 {{ index + 1 }} 关　<span lang="ja">{{ lessonCards(item).map(glyph).join('') }}</span></small><h3>{{ item.title }}</h3>
