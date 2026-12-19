@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>日和 · 笔顺试写</title>
+<link rel="stylesheet" href="learn.css">
+<style>
+body{padding:18px 12px}main{margin:auto;max-width:550px;text-align:center}
+.card{padding:18px 12px}.center{gap:8px}select{font:inherit;color:inherit;background:white;border:1px solid var(--line);border-radius:10px;padding:7px}
+.board{width:min(320px,100%)}.board svg{touch-action:none}
+button.soft{padding:8px 13px}.primary{padding:9px 17px}
+#ink{stroke:#087f70;opacity:.87}
+small{display:block;margin:14px auto;font-size:12px}a{color:var(--teal)}
+#palette{display:grid;grid-template-columns:repeat(9,1fr);margin-top:16px;gap:4px}
+#palette button{font-size:20px;border-radius:7px;padding:4px 0;font-family:"Yu Gothic",sans-serif}
+#palette button:hover{background:var(--mint)}
+#count{font-size:14px;color:var(--muted);min-width:95px}
+</style>
+<main>
+<section class="card">
+<div class="line between"><h2>笔顺试写</h2><select aria-label="字表"></select></div>
+<div class="board">
+<svg viewBox="0 0 109 109" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="5" aria-label="描写区">
+<g id="guide" stroke="#c3d8d3"></g><g id="show" stroke="#ec833d"></g><g id="ink"></g>
+</svg>
+</div>
+<div class="center"><button class="soft" id="prev">上一个</button><b id="count"></b><button class="soft" id="next">下一个</button></div>
+<div class="center" style="margin-top:14px"><button class="primary" id="play">演示笔顺</button><button class="soft" id="undo">撤一笔</button><button class="soft" id="clear">重写</button></div>
+<div id="palette" lang="ja"></div>
+</section>
+<small>字形与笔顺取自 <a href="https://github.com/KanjiVG/kanjivg/releases/tag/r20260714">KanjiVG</a> © Ulrich Apel<br>提取笔画路径并调整线宽与动画，改编数据按 <a href="https://creativecommons.org/licenses/by-sa/3.0/">CC BY-SA 3.0</a> 共享。</small>
+</main>
+<script src="stroke-data.js"></script>
+<script>
+const $=s=>document.querySelector(s),svg=$('svg'),sel=$('select')
+const {groups,paths}=strokeData
+let chars,index,pen
+for(const [name,str] of Object.entries(groups))sel.add(new Option(name+' · '+str.length+' 字',name))
+function reset(){
+ pen=null
+ $('#ink').replaceChildren()
+ $('#show').replaceChildren()
+}
+function choose(i){
+ reset()
+ index=(i+chars.length)%chars.length
+ const c=chars[index],lines=paths[c]
+ $('#count').textContent=c+'　'+lines.length+' 画'
+ svg.setAttribute('stroke-width',lines.length>8?3.2:lines.length>5?4:5.5)
+ $('#guide').innerHTML=lines.map(d=>'<path d="'+d+'"/>').join('')
+ $('#palette').querySelectorAll('button').forEach((b,n)=>b.classList.toggle('active',n===index))
+}
+function change(){
+ chars=[...groups[sel.value]]
+ $('#palette').replaceChildren(...chars.map((c,i)=>{
+ const b=document.createElement('button')
+ b.textContent=c
+ b.onclick=()=>{choose(i);window.scrollTo(0,0)}
+ return b
+ }))
+ choose(0)
+}
+sel.onchange=change
+$('#prev').onclick=()=>choose(index-1)
+$('#next').onclick=()=>choose(index+1)
+$('#clear').onclick=reset
+$('#undo').onclick=()=>$('#ink').lastElementChild?.remove()
+$('#play').onclick=()=>{
+ const g=$('#show')
+ g.replaceChildren()
+ let delay=0
+ for(const path of $('#guide').children){
+ const p=path.cloneNode()
+ g.append(p)
+ const len=p.getTotalLength(),duration=Math.max(300,len*8)
+ p.style.strokeDasharray=len
+ p.animate([{strokeDashoffset:len},{strokeDashoffset:0}],{duration,delay,fill:'both'})
+ delay+=duration+170
+ }
+}
+function point(e){
+ const {x,y}=new DOMPoint(e.clientX,e.clientY).matrixTransform(svg.getScreenCTM().inverse())
+ return x.toFixed(2)+' '+y.toFixed(2)
+}
+svg.onpointerdown=e=>{
+ if(!e.isPrimary||e.button!==0)return
+ $('#show').replaceChildren()
+ svg.setPointerCapture(e.pointerId)
+ pen=document.createElementNS(svg.namespaceURI,'path')
+ pen.setAttribute('d','M'+point(e)+'l.01 0')
+ $('#ink').append(pen)
+}
+svg.onpointermove=e=>{
+ if(pen&&svg.hasPointerCapture(e.pointerId))pen.setAttribute('d',pen.getAttribute('d')+'L'+point(e))
+}
+svg.onlostpointercapture=()=>pen=null
+change()
+</script></html>
