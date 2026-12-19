@@ -745,7 +745,6 @@ onMounted(() => {
               <button v-if="quiz" class="soft" type="button" @click="playFeedback"><Icon name="sound"/> 播放答案</button>
             </div>
             <div v-if="!feedback && !teaching" class="study-tools">
-              <button v-if="current.kind !== 'trace'" class="hint" type="button" :disabled="busy || run.hint" @click="saveOutcome('hint')">看提示</button>
               <button v-if="current.kind !== 'trace'" class="hint" type="button" :disabled="busy" @click="saveOutcome('revealed')">查看答案</button>
               <button class="hint" type="button" :disabled="busy" @click="saveOutcome('skipped', {}, true)">跳过</button>
             </div>

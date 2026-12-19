@@ -82,7 +82,6 @@ async function checkSpellingKeyboard(page, textbox, answer) {
 
 async function continueLesson(page, { exerciseMistakes = false, practice = false, lessonId = 'h01' } = {}) {
   let firstWrong = 0
-  let hintTested = false
   let retryWrong = false
   let retried = false
   let revealed = false
@@ -92,8 +91,7 @@ async function continueLesson(page, { exerciseMistakes = false, practice = false
   for (let index = 0; index < 120; index++) {
     if (await page.getByRole('button', { name: practice ? '返回练习' : '返回地图', exact: true }).count()) {
       if (exerciseMistakes) {
-        assert.ok(firstWrong >= 2)
-        assert.ok(hintTested)
+        assert.equal(firstWrong, 3)
         assert.ok(retryWrong)
         assert.ok(revealed && skipped)
         assert.equal(rounds, 2)
@@ -108,6 +106,7 @@ async function continueLesson(page, { exerciseMistakes = false, practice = false
       continue
     }
     const title = await page.locator('.lesson .card h1').innerText()
+    assert.equal(await page.getByRole('button', { name: '看提示', exact: true }).count(), 0)
     const progress = await page.locator('.lesson-progress small').innerText()
     if (exerciseMistakes && !retried) {
       normalTotal ??= progress.match(/\/\s*(\d+)/)?.[1]
@@ -136,39 +135,21 @@ async function continueLesson(page, { exerciseMistakes = false, practice = false
         await chars.nth(pair).click()
         await readings.and(page.getByRole('button', { name: course.kana[question.keys[pair]][1], exact: true })).click()
       }
-    } else if (await page.getByRole('button', { name: '看提示', exact: true }).count()) {
+    } else if (await page.locator('.lesson .option').count()) {
       const answer = await resolveAnswer(page, practice, lessonId)
       const options = page.locator('.lesson .option')
-      if (exerciseMistakes && !retried && firstWrong >= 2 && !hintTested && await options.count() > 2) {
-        await page.getByRole('button', { name: '看提示', exact: true }).click()
-        await page.getByText('已排除一个选项。', { exact: true }).waitFor()
-        const excluded = page.getByRole('button', { name: /已排除/ })
-        assert.equal(await excluded.count(), 1)
-        assert.ok(await excluded.isDisabled())
-        assert.ok(await excluded.getByText('已排除', { exact: true }).isVisible())
-        assert.equal(await excluded.locator('.choice-text').evaluate(node => getComputedStyle(node).textDecorationLine), 'line-through')
-        assert.ok(await page.getByRole('button', { name: answer, exact: true }).isEnabled())
-        const excludedText = await excluded.innerText()
-        const before = await page.locator('.lesson .option').allTextContents()
-        await page.reload()
-        await page.getByRole('button', { name: '继续学习' }).click()
-        await page.locator('.lesson .option').first().waitFor()
-        assert.deepEqual(await page.locator('.lesson .option').allTextContents(), before)
-        assert.equal(await excluded.innerText(), excludedText)
-        assert.ok(await excluded.isDisabled())
-        assert.ok(await page.getByRole('button', { name: '看提示', exact: true }).isDisabled())
-        hintTested = true
-      }
-      if (exerciseMistakes && ((!retried && firstWrong < 2) || (retried && !retryWrong))) {
+      if (exerciseMistakes && ((!retried && firstWrong < 3) || (retried && !retryWrong))) {
         const wrong = options.filter({ hasNotText: new RegExp('^' + answer + '$') }).first()
         await wrong.click()
         await page.getByText('答错了', { exact: false }).waitFor()
         if (retried) {
           retryWrong = true
+          const before = await options.allTextContents()
           await page.reload()
           await page.getByRole('button', { name: '继续学习' }).click()
           await page.locator('.study-feedback').getByText('答错了', { exact: true }).waitFor()
           assert.equal(await page.locator('.lesson-progress small').innerText(), progress)
+          assert.deepEqual(await options.allTextContents(), before)
         } else firstWrong++
         const library = await (await page.request.get(new URL('/api/study/mistakes', page.url()).href)).json()
         assert.ok(library.items.some(item => item.errors > 0), 'mistake persists before advancing')
@@ -183,9 +164,6 @@ async function continueLesson(page, { exerciseMistakes = false, practice = false
         continue
       } else {
         await options.and(page.getByRole('button', { name: answer, exact: true })).click()
-        if (await page.getByRole('button', { name: /已排除/ }).count()) {
-          await page.getByText('借助提示答对', { exact: true }).waitFor()
-        }
       }
     }
     const next = page.getByRole('button', { name: /^(继续|完成)$/ }).last()
