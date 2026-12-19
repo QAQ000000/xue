@@ -49,3 +49,26 @@
 - 编辑或 AI 修改草稿后，在仓库根目录运行 `node course/check.cjs`。脚本核对基础字表、两关时长、先教后考、错误选项及听辨和认读覆盖。内置三次错误注入，检查规则确实会拦截。
 - `node course/check.cjs --release` 另查审核状态和素材索引。assets 中 sound/字卡、trace/字卡、word/词条分别指向单音、描写路径和整词录音。草稿暂缺这些素材。此检查只看引用，编辑仍须试听、试描并核对内容。车站图为可选情境提示。
 - 上线前另做老用户回归。给已学完 h01 的用户补入一个新词，确认 h02 只复习该用户实际学过的内容。当前脚本只检查课程本身，未连接学习记录。
+
+## 正式课程包格式
+
+每个阶段使用一个目录或 ZIP 包，目录根部必须包含 `manifest.json`。清单使用稳定的 `courseId`、`gradeId`、`stageId` 和递增的 `version`，关卡文件放在 `lessons/`，公共知识点放在 `knowledge/`，素材按 `audio/`、`images/`、`strokes/` 分目录。示例清单如下：
+
+```json
+{
+  "schemaVersion": 1,
+  "courseId": "ja-year1",
+  "version": 2,
+  "gradeId": "grade1",
+  "stageId": "hiragana",
+  "title": "平假名入门",
+  "minutesPerLesson": 10,
+  "lessons": ["lessons/h01.json", "lessons/h02.json"],
+  "knowledge": "knowledge/kana.json",
+  "assets": {"sound/a": "audio/kana-a.mp3"}
+}
+```
+
+编辑完成后可在仓库根目录运行 `node scripts/course-validate.cjs path/to/package`。校验会检查清单路径、稳定标识、关卡时长、题目答案、重复活动标识和素材引用。导入阶段包使用 `node scripts/course-import.cjs path/to/package data/courses`，程序先在临时目录完成校验和复制，再切换目标目录，失败时不会删除当前已用课程。导入脚本接收已解压目录，ZIP 的安全解压由应用服务负责，解压时必须拒绝绝对路径、`..` 路径和符号链接。
+
+旧版 `course/pilot.json` 仍由 `node course/check.cjs` 校验，用于两关试玩和回归测试。正式包的 schema 见 `course/package.schema.json`，实现见 `course/package.cjs`。
