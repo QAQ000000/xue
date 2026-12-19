@@ -103,8 +103,6 @@ input:focus-visible, select:focus-visible { outline: 2px solid var(--teal); outl
 .auth-form label, .roman-input { display: grid; gap: 4px; }
 .roman-input { max-width: 260px; margin: 0 auto; }
 .roman-input input { text-align: center; scroll-margin: 16px; }
-.key-row { margin: 14px 0; }
-.key-row .option { min-width: 44px; padding: 8px 12px; }
 .listen { margin: 14px 0; }
 .supplement { display: block; margin-top: 6px; color: var(--teal); font-size: 13px; min-height: 32px; }
 .word-art { display: block; width: min(240px, 80%); max-height: 150px; object-fit: contain; margin: 14px auto 0; }

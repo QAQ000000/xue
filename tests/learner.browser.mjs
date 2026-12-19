@@ -40,6 +40,46 @@ async function drawGuide(page) {
   }
 }
 
+async function checkSpellingKeyboard(page, textbox, answer) {
+  const keypad = page.getByRole('group', { name: '罗马字练习键盘' })
+  const keys = keypad.getByRole('button')
+  assert.equal(await keys.count(), 26)
+  const viewport = page.viewportSize()
+  for (const width of [viewport.width, 390, 320]) {
+    await page.setViewportSize({ ...viewport, width })
+    const layout = await keypad.evaluate(node => {
+      const bounds = node.getBoundingClientRect()
+      const rows = new Map()
+      for (const key of node.querySelectorAll('button')) {
+        const rect = key.getBoundingClientRect()
+        const row = rows.get(rect.top) ?? []
+        row.push({ left: rect.left, right: rect.right, width: rect.width, height: rect.height })
+        rows.set(rect.top, row)
+      }
+      return { left: bounds.left, right: bounds.right, rows: [...rows.values()], overflow: document.documentElement.scrollWidth > innerWidth }
+    })
+    assert.equal(layout.overflow, false, `${width}px keyboard causes horizontal scrolling`)
+    for (const row of layout.rows) {
+      const first = row[0]
+      const last = row.at(-1)
+      assert.ok(Math.abs((first.left + last.right) / 2 - (layout.left + layout.right) / 2) < 1, `${width}px keyboard row is off-center`)
+      for (const [index, key] of row.entries()) {
+        assert.ok(key.width >= 44 && key.height >= 44, `${width}px keyboard touch target is too small`)
+        if (index) assert.ok(key.left - row[index - 1].right >= 4, `${width}px keyboard keys are touching`)
+      }
+    }
+  }
+  await keypad.getByRole('button', { name: 'z', exact: true }).click()
+  assert.equal(await textbox.inputValue(), 'z')
+  await page.getByRole('button', { name: '退格', exact: true }).click()
+  assert.equal(await textbox.inputValue(), '')
+  for (const letter of answer) await keypad.getByRole('button', { name: letter, exact: true }).click()
+  assert.equal(await textbox.inputValue(), answer)
+  await page.getByRole('button', { name: '检查拼写', exact: true }).click()
+  await page.getByText('答对了！', { exact: true }).waitFor()
+  await page.setViewportSize(viewport)
+}
+
 async function continueLesson(page, { exerciseMistakes = false, practice = false, lessonId = 'h01' } = {}) {
   let firstWrong = 0
   let hintTested = false
@@ -82,8 +122,11 @@ async function continueLesson(page, { exerciseMistakes = false, practice = false
       const word = await page.locator('.lesson .card .big').innerText()
       const answer = { 'いえ': 'ie', 'えき': 'eki' }[word.trim()]
       assert.ok(answer, word)
-      await textbox.fill(answer)
-      await textbox.press('Enter')
+      if (exerciseMistakes) await checkSpellingKeyboard(page, textbox, answer)
+      else {
+        await textbox.fill(answer)
+        await textbox.press('Enter')
+      }
     } else if (title === '把假名和读音配成对') {
       const chars = page.locator('.lesson .center').nth(0).getByRole('button')
       const readings = page.locator('.lesson .center').nth(1).getByRole('button')

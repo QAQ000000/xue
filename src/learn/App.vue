@@ -611,8 +611,23 @@ onMounted(() => {
 .study-tools button { min-height: 44px; }
 .study-feedback { display: grid; gap: 4px; overflow-wrap: anywhere; justify-items: center; }
 .study-feedback.needs-review { background: #fff0d9; color: #804619; }
-.study-keyboard { display: grid; grid-template-columns: repeat(auto-fit, minmax(36px, 1fr)); gap: 4px; margin-inline: auto; max-width: 360px; }
-.study-keyboard button { min-width: 0; min-height: 44px; padding: 4px; }
+.study-keyboard {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  max-width: 460px;
+  margin: 14px auto;
+}
+.study-keyboard .option {
+  flex: 0 0 44px;
+  min-width: 44px;
+  min-height: 44px;
+  margin: 0;
+  padding: 0;
+  font-size: 20px;
+}
+.study-keyboard .option:disabled { opacity: .55; }
 .review-round { text-align: center; margin: 0 0 8px; }
 .map-result { display: block; }
 .lesson .action { flex-wrap: wrap; }
@@ -682,7 +697,9 @@ onMounted(() => {
               <button class="big" type="button" lang="ja" @click="speakWord(current.key)">{{ currentWord.display }}</button>
               <p class="muted">{{ currentWord.zh }}</p>
               <label class="roman-input">输入罗马字<input v-model="run.typed" :disabled="busy || !!feedback" autocomplete="off" autocapitalize="none" spellcheck="false" inputmode="text" maxlength="128" @input="run.typed = run.typed.toLowerCase()" @keydown.enter.prevent="submitInput()"></label>
-              <div class="key-row study-keyboard"><button v-for="key in promptKeys" :key="key" class="option" type="button" :disabled="busy || !!feedback" @click="typeKey(key)">{{ key }}</button></div>
+              <div class="study-keyboard" role="group" aria-label="罗马字练习键盘">
+                <button v-for="key in promptKeys" :key="key" class="option" type="button" :disabled="busy || !!feedback" @click="typeKey(key)">{{ key }}</button>
+              </div>
               <button class="soft" type="button" :disabled="busy || !!feedback || !run.typed" @click="run.typed = run.typed.slice(0, -1)">退格</button>
             </template>
             <template v-else-if="current.kind === 'pair'">
