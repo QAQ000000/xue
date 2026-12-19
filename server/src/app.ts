@@ -1,0 +1,50 @@
+import fs from 'node:fs'
+import path from 'node:path'
+import Fastify from 'fastify'
+import fastifyStatic from '@fastify/static'
+import { registerAdmin } from './admin.js'
+import { registerAuth, requireAdmin, type AuthOptions } from './auth.js'
+import { registerCourseRoutes } from './course.js'
+import { createDb } from './db.js'
+import { createStudyCalendar, registerLearning } from './learning.js'
+
+type AppOptions = AuthOptions & {
+  dataDir?: string
+  studyTimeZone?: string
+  publicDir?: string
+  logger?: boolean
+}
+
+export async function createApp(options: AppOptions = {}) {
+  const app = Fastify({ logger: options.logger ?? false })
+  const store = createDb(options.dataDir)
+  app.addHook('onClose', async () => { store.sqlite.close() })
+  try {
+    const today = createStudyCalendar(options.studyTimeZone ?? 'Asia/Shanghai')
+    await registerAuth(app, store, options)
+    app.get('/api', async () => ({ service: 'hiyori' }))
+    app.get('/api/health', async () => ({ ok: true, service: 'hiyori' }))
+    registerCourseRoutes(app, store, requireAdmin)
+    registerLearning(app, store, today)
+    registerAdmin(app, store, today)
+    const publicDir = path.resolve(options.publicDir ?? path.join('dist', 'client'))
+    const hasClient = fs.existsSync(path.join(publicDir, 'index.html'))
+    if (hasClient) await app.register(fastifyStatic, { root: publicDir, wildcard: false })
+    app.setNotFoundHandler((request, reply) => {
+      const urlPath = request.url.split('?')[0]
+      if (
+        hasClient &&
+        (request.method === 'GET' || request.method === 'HEAD') &&
+        urlPath !== '/api' && !urlPath.startsWith('/api/') &&
+        !path.extname(urlPath)
+      ) {
+        return reply.sendFile('index.html')
+      }
+      return reply.code(404).send({ error: 'not_found' })
+    })
+    return app
+  } catch (error) {
+    await app.close()
+    throw error
+  }
+}

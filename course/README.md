@@ -52,14 +52,14 @@
 
 ## 正式课程包格式
 
-每个阶段使用一个目录或 ZIP 包，目录根部必须包含 `manifest.json`。清单使用稳定的 `courseId`、`gradeId`、`stageId` 和递增的 `version`，关卡文件放在 `lessons/`，公共知识点放在 `knowledge/`，素材按 `audio/`、`images/`、`strokes/` 分目录。示例清单如下：
+每个年级的每个阶段维护一个完整的包。ZIP 根部直接放 `manifest.json`。清单使用后台显示的稳定年级与阶段标识，内置一年级为 `year1`，平假名为 `hiragana`，片假名为 `katakana`。已导入的阶段使用递增版本。相同内容重复导入会返回当前版本，普通更新需要保留原关卡、字卡和词条标识。
 
 ```json
 {
   "schemaVersion": 1,
   "courseId": "ja-year1",
-  "version": 2,
-  "gradeId": "grade1",
+  "version": 1,
+  "gradeId": "year1",
   "stageId": "hiragana",
   "title": "平假名入门",
   "minutesPerLesson": 10,
@@ -69,6 +69,18 @@
 }
 ```
 
-编辑完成后可在仓库根目录运行 `node scripts/course-validate.cjs path/to/package`。校验会检查清单路径、稳定标识、关卡时长、题目答案、重复活动标识和素材引用。导入阶段包使用 `node scripts/course-import.cjs path/to/package data/courses`，程序先在临时目录完成校验和复制，再切换目标目录，失败时不会删除当前已用课程。导入脚本接收已解压目录，ZIP 的安全解压由应用服务负责，解压时必须拒绝绝对路径、`..` 路径和符号链接。
+- `lessons/` 每个文件保存一个关卡，使用样关的结构与稳定标识。按清单顺序显示，按 `requires` 判断解锁。
+- `knowledge/` 保存一个对象，包括 `kana` 字卡记录与 `words` 词条记录。沿用 `pilot.json` 中的字段。拼读题的 `answerIndex` 从 0 开始，未填写时与样关一致，取第二个字形。
+- `assets` 用 `sound/<字卡>` 映射单音，`word/<词条>` 映射整词，`image/<字卡或词条>` 映射情境图，`trace/<字卡>` 映射笔顺。自带笔顺是包含 `paths` 字符串数组的 JSON，使用 109 × 109 的 SVG 坐标。应用可回退到内置 KanjiVG。音频可用真人或离线生成文件，浏览器日语语音用于临时试玩。
+- 包内只放清单实际引用的文件。常用格式包括 MP3、OGG、WAV、M4A、PNG、WebP、JPEG 和 JSON。ZIP 上限 64 MiB，解压后上限 96 MiB，单文件上限 16 MiB。
 
-旧版 `course/pilot.json` 仍由 `node course/check.cjs` 校验，用于两关试玩和回归测试。正式包的 schema 见 `course/package.schema.json`，实现见 `course/package.cjs`。
+`src/shared/course.ts` 维护结构定义。打包命令和服务端重新使用同一校验，检查关卡依赖、先教后考、答案、阶段字形和素材。
+
+```sh
+npm run course:validate -- 本地包目录
+npm run course:pack -- 本地包目录 输出文件.zip
+```
+
+在后台选定年级和阶段后上传生成的 ZIP。导入成功后，新开课读取新版本，仍在学习的旧版会话继续使用原数据和素材。导入失败保留在用版本。准备发布前还需人工完整试玩、核对录音和日语内容。
+
+[五十音课程草案](authoring/README.md) 包含两阶段各 17 关的源文件和生成命令。应用默认只启用两关样课，草案供本地试玩与人工审核。样关继续使用 `node course/check.cjs` 回归，`--release` 仍检查其审核状态和发布素材。
