@@ -1,0 +1,4 @@
+interface:
+  display_name: "后台页面设计与开发"
+  short_description: "为日语学习工具后台选择列表、弹窗、抽屉、标签页和独立编辑页"
+  default_prompt: "使用 $admin-ui 规划并实现后台页面，检查新增操作是否拉长主页面。"
