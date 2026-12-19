@@ -7,6 +7,7 @@ import { registerAuth, requireAdmin, type AuthOptions } from './auth.js'
 import { registerCourseRoutes } from './course.js'
 import { createDb } from './db.js'
 import { registerStudy } from './study.js'
+import { registerWeakness } from './weakness.js'
 import { createStudyCalendar, registerLearning } from './learning.js'
 
 type AppOptions = AuthOptions & {
@@ -29,6 +30,7 @@ export async function createApp(options: AppOptions = {}) {
     registerCourseRoutes(app, store, requireAdmin)
     registerLearning(app, store, today)
     registerStudy(app, store, today)
+    registerWeakness(app, store, today)
     registerAdmin(app, store, today)
     const publicDir = path.resolve(options.publicDir ?? path.join('dist', 'client'))
     const hasClient = fs.existsSync(path.join(publicDir, 'index.html'))

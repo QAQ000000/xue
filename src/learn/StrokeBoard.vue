@@ -1,10 +1,13 @@
 <script setup lang="ts">
 import { nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { sampleSvgStroke, scoreHandwriting } from '../shared/handwriting'
 
-const props = defineProps<{ paths: string[] }>()
+const props = defineProps<{ paths: string[]; disabled?: boolean }>()
 const emit = defineEmits<{ ink: [value: boolean]; hint: [] }>()
 const board = ref<SVGSVGElement>()
 const demonstration = ref<SVGGElement>()
+const guide = ref<SVGGElement>()
+const drawing = ref<SVGGElement>()
 const showing = ref(false)
 const strokes = ref<string[]>([])
 let pointer: number | undefined
@@ -39,7 +42,7 @@ function point(event: PointerEvent) {
 }
 
 function start(event: PointerEvent) {
-  if (!event.isPrimary || event.button !== 0 || pointer !== undefined) return
+  if (props.disabled || !event.isPrimary || event.button !== 0 || pointer !== undefined) return
   const location = point(event)
   if (!location) return
   stop()
@@ -60,7 +63,7 @@ function end(event: PointerEvent) {
 }
 
 function undo() {
-  if (pointer !== undefined) return
+  if (props.disabled || pointer !== undefined) return
   strokes.value.pop()
   emit('ink', strokes.value.length > 0)
 }
@@ -72,6 +75,12 @@ function clear() {
   emit('ink', false)
 }
 
+function check() {
+  const read = (group?: SVGGElement) => Array.from(group?.querySelectorAll('path') ?? [], sampleSvgStroke)
+  return scoreHandwriting(read(guide.value), read(drawing.value))
+}
+
+defineExpose({ check, reset: clear })
 watch(() => props.paths, stop)
 onBeforeUnmount(stop)
 </script>
@@ -79,16 +88,16 @@ onBeforeUnmount(stop)
 <template>
   <div v-if="paths.length" class="board">
     <svg ref="board" viewBox="0 0 109 109" fill="none" stroke-linecap="round" stroke-linejoin="round" :stroke-width="paths.length > 8 ? 3.2 : paths.length > 5 ? 4 : 5.5" aria-label="描写区" @pointerdown="start" @pointermove="draw" @pointerup="end" @pointercancel="end" @lostpointercapture="end">
-      <g stroke="#c3d8d3"><path v-for="(path, index) in paths" :key="index" :d="path"/></g>
+      <g ref="guide" stroke="#c3d8d3"><path v-for="(path, index) in paths" :key="index" :d="path"/></g>
       <g v-if="showing" ref="demonstration" stroke="#ec833d"><path v-for="(path, index) in paths" :key="index" :d="path"/></g>
-      <g stroke="#087f70" opacity=".87"><path v-for="(path, index) in strokes" :key="index" :d="path"/></g>
+      <g ref="drawing" stroke="#087f70" opacity=".87"><path v-for="(path, index) in strokes" :key="index" :d="path"/></g>
     </svg>
   </div>
   <p v-else class="muted">本字暂无笔顺素材。</p>
   <div v-if="paths.length" class="center traceTools">
     <button class="soft" type="button" @click="play">演示笔顺</button>
-    <button class="soft" type="button" :disabled="!strokes.length" @click="undo">撤一笔</button>
-    <button class="soft" type="button" @click="clear">重写</button>
+    <button class="soft" type="button" :disabled="disabled || !strokes.length" @click="undo">撤一笔</button>
+    <button class="soft" type="button" :disabled="disabled" @click="clear">重写</button>
   </div>
   <div class="credit"><small>字形与笔顺取自 <a href="https://github.com/KanjiVG/kanjivg/releases/tag/r20260714">KanjiVG</a> © Ulrich Apel<br>提取笔画路径并调整线宽与动画，改编数据按 <a href="https://creativecommons.org/licenses/by-sa/3.0/">CC BY-SA 3.0</a> 共享。</small></div>
 </template>

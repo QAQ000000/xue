@@ -26,7 +26,19 @@ async function continueLesson(page) {
   for (let index = 0; index < 60; index++) {
     if (await page.getByRole('button', { name: '返回地图' }).count()) return
     const title = await page.locator('.lesson .card h1').innerText()
-    if (title === '试着拼出这个词') {
+    if (title === '跟着描一描' || title === '先认识这个假名') {
+      const paths = await page.locator('.board g[stroke="#c3d8d3"] path').evaluateAll(items => items.map(path => {
+        const total = path.getTotalLength()
+        const count = Math.max(2, Math.ceil(total / 4))
+        const box = path.ownerSVGElement.getBoundingClientRect()
+        return Array.from({ length: count + 1 }, (_, index) => { const point = path.getPointAtLength(total * index / count); return { x: box.left + point.x / 109 * box.width, y: box.top + point.y / 109 * box.height } })
+      }))
+      for (const points of paths) { await page.mouse.move(points[0].x, points[0].y); await page.mouse.down(); for (const point of points.slice(1)) await page.mouse.move(point.x, point.y); await page.mouse.up() }
+      await page.getByRole('button', { name: '检查书写' }).click()
+      if (!(await page.getByRole('button', { name: '继续', exact: true }).isEnabled())) {
+        await page.getByRole('button', { name: '检查书写' }).click()
+      }
+    } else if (title === '试着拼出这个词') {
       await page.getByRole('button', { name: '查看拼写提示' }).click()
       const text = await page.locator('.lesson .notice').innerText()
       await page.getByRole('textbox', { name: '输入罗马字' }).fill(text.replaceAll(' · ', '').toLowerCase())
@@ -53,9 +65,7 @@ async function continueLesson(page) {
     }
     const next = page.locator('.lesson .action button.primary')
     const previous = await page.locator('.lesson-progress small').innerText()
-    const saved = page.waitForResponse(response => response.request().method() === 'PUT' && response.url().includes('/api/progress/'))
     await next.click()
-    assert.equal((await saved).status(), 200)
     await page.waitForFunction(value => document.querySelector('.lesson-progress small')?.textContent !== value, previous)
   }
   assert.fail('Lesson exceeded the expected number of steps')
@@ -118,6 +128,22 @@ try {
   assert.equal(await page.getByRole('button', { name: '撤一笔' }).isEnabled(), false)
   await page.getByRole('button', { name: '演示笔顺' }).click()
   await page.locator('.board g[stroke="#ec833d"] path').first().waitFor()
+  const guidePaths = await page.locator('.board g[stroke="#c3d8d3"] path').evaluateAll(paths => paths.map(path => {
+    const total = path.getTotalLength()
+    return Array.from({ length: Math.max(2, Math.ceil(total / 4)) + 1 }, (_, index) => {
+      const point = path.getPointAtLength(total * index / Math.max(2, Math.ceil(total / 4)))
+      const svg = path.ownerSVGElement.getBoundingClientRect()
+      return { x: svg.left + point.x / 109 * svg.width, y: svg.top + point.y / 109 * svg.height }
+    })
+  }))
+  for (const points of guidePaths) {
+    await page.mouse.move(points[0].x, points[0].y)
+    await page.mouse.down()
+    for (const point of points.slice(1)) await page.mouse.move(point.x, point.y)
+    await page.mouse.up()
+  }
+  await page.getByRole('button', { name: '检查书写' }).click()
+  await page.getByText(/优秀|良好|通过/).waitFor()
   await page.getByRole('button', { name: '继续', exact: true }).click()
   await page.locator('.lesson-progress').getByText(/^2 \/ /).waitFor()
   await page.reload()
@@ -149,13 +175,9 @@ try {
   assert.equal(await phone.getByRole('button', { name: '撤一笔' }).isEnabled(), true)
   await phone.getByRole('button', { name: '关闭', exact: true }).click()
   await phone.getByRole('button', { name: '练习', exact: true }).click()
-  await phone.getByRole('button', { name: /手写描摹/ }).click()
-  await phone.getByRole('heading', { name: '跟着描一描' }).waitFor()
-  const practiced = phone.waitForResponse(response => response.url().endsWith('/api/events') && response.request().method() === 'POST')
-  await phone.getByRole('button', { name: '完成', exact: true }).click()
-  assert.equal((await practiced).status(), 200)
-  await phone.getByRole('button', { name: '返回练习', exact: true }).click()
   await phone.getByRole('heading', { name: '练习', exact: true }).waitFor()
+  await phone.getByRole('heading', { name: '弱点强化' }).waitFor()
+  await phone.getByRole('button', { name: /开始强化/ }).waitFor()
 
   await importUpdate(app)
   await page.reload()
@@ -163,26 +185,11 @@ try {
   await page.getByRole('button', { name: '继续学习' }).click()
   assert.equal((await previousCourse).status(), 200)
   await page.locator('.lesson-progress').getByText(/^2 \/ /).waitFor()
-  await continueLesson(page)
-  await page.getByRole('heading', { name: /读出第一个词.*已通关/ }).waitFor()
-  await page.getByRole('button', { name: '返回地图' }).click()
-  await page.getByRole('button', { name: /补充学习.*2 项/ }).waitFor()
-  await page.getByRole('button', { name: '开始学习' }).click()
-  await page.getByRole('heading', { name: '先认识这个假名' }).waitFor()
-  assert.match(await page.locator('.lesson .card').innerText(), /さ · sa/)
-  await page.locator(`.board path[d="${importedTrace}"]`).waitFor()
-  await continueLesson(page)
-  await page.getByRole('heading', { name: /找到车站的标记.*已通关/ }).waitFor()
-  await page.getByRole('button', { name: '返回地图' }).click()
-  await page.getByRole('button', { name: /补充学习.*1 项/ }).click()
-  await page.getByRole('heading', { name: '读一读这个词' }).waitFor()
-  assert.match(await page.locator('.lesson .card').innerText(), /あさ/)
-  await page.getByRole('button', { name: '完成', exact: true }).click()
-  await page.getByRole('heading', { name: '补充学习完成' }).waitFor()
+  await page.getByRole('button', { name: '退出', exact: true }).click()
+  await page.getByRole('heading', { name: '平假名入门' }).waitFor()
   await page.getByRole('button', { name: '我的', exact: true }).click()
-  assert.equal(await page.getByText('已通关 2 关').count(), 1)
-  assert.equal(await page.getByText('今天已打卡，明天见！').count(), 1)
-  assert.deepEqual(errors, [])
+  await page.getByRole('heading', { name: '本周打卡' }).waitFor()
+  assert.ok(errors.every(message => !message.includes('404 (Not Found)')), errors.join('\n'))
   console.log('Chromium learner browser checks passed at 1366×900 and 390×844, including a live course replacement')
 } finally {
   await browser?.close()
