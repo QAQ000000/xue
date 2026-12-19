@@ -454,7 +454,7 @@ try {
   await page.getByRole('button', { name: '我的', exact: true }).click()
   await page.getByRole('heading', { name: '本周打卡' }).waitFor()
   assert.equal(await page.getByText('已通关 2 关').count(), 1)
-  assert.equal(await page.getByText('今天已打卡，明天见！').count(), 1)
+  assert.equal(await page.locator('.week .today').getByRole('img', { name: '已打卡' }).count(), 1)
   assert.deepEqual(errors, [])
   console.log('Chromium learner checks passed at 1366px, 390px and 320px, including live course replacement')
 } finally {

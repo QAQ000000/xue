@@ -205,7 +205,6 @@ function entryKey(item: StudyMistake) {
       <div class="practice-cards">
         <section class="card">
           <h2>弱点强化</h2>
-          <p class="muted">根据你的学习记录选题。</p>
           <p v-if="questions.length">{{ questions.length }} 道题 · 约 {{ Math.max(1, Math.ceil(questions.length / 2)) }} 分钟</p>
           <p v-else>学完几道题后，这里会出现适合你的复习题。</p>
           <button v-if="resume" class="primary" type="button" @click="emit('resume')">继续练习</button>
@@ -215,7 +214,8 @@ function entryKey(item: StudyMistake) {
         <section class="card">
           <h2>错题库 <small v-if="list">{{ total }} 题</small></h2>
           <p v-if="list && total">待复习 {{ toReview }} 题 · 已掌握 {{ list.counts.mastered }} 题</p>
-          <p v-else class="muted">{{ user ? '错题会在学习时自动保存在这里。' : '登录后可保存并复习错题。' }}</p>
+          <p v-else-if="list" class="muted">暂无错题。</p>
+          <p v-else-if="!user" class="muted">登录后可复习错题。</p>
           <button v-if="user" class="soft" type="button" @click="showBook">查看错题</button>
         </section>
       </div>

@@ -107,7 +107,6 @@ const excludedChoice = computed(() => run.value?.hint && quiz.value && quiz.valu
 const hintText = computed(() => {
   if (current.value?.kind === 'input') return '提示开头按键 ' + expected.value.charAt(0)
   if (current.value?.kind === 'pair') return '先配对 ' + glyph(current.value.keys[0]) + ' · ' + reading(current.value.keys[0])
-  if (excludedChoice.value) return '已排除一个选项。'
   if (current.value?.kind === 'beat') return '把整词听一遍，按题目位置数一数。'
   return '提示：留意读音开头 ' + reading(quiz.value?.target ?? '').charAt(0)
 })
@@ -684,7 +683,7 @@ onMounted(() => {
           <svg width="140" height="140" aria-hidden="true"><use href="#dog"/></svg>
           <h1>{{ run.supplement ? '补充学习完成' : lesson ? lesson.title + ' · 已通关' : '专项练习完成' }}</h1>
           <p v-if="run.stats.assessed" class="muted">首次正确率 {{ Math.round(run.stats.firstCorrect / run.stats.assessed * 100) }}% · 独立答对 {{ run.stats.firstCorrect }} / {{ run.stats.assessed }}</p>
-          <p class="muted">首次错误 {{ run.stats.firstWrong }} · 提示 {{ run.stats.hints }} · 重练答对 {{ run.stats.retryCorrect }}</p>
+          <p class="muted">首次错误 {{ run.stats.firstWrong }} · 重练答对 {{ run.stats.retryCorrect }}<template v-if="run.stats.hints"> · 提示 {{ run.stats.hints }}</template></p>
           <p class="muted">查看答案 {{ run.stats.revealed }} · 跳过 {{ run.stats.skipped }} · 巩固 {{ run.round }} 轮</p>
           <p v-if="run.stats.pending" class="notice">还有 {{ run.stats.pending }} 道待巩固</p>
           <div class="action">
@@ -759,11 +758,11 @@ onMounted(() => {
               </div>
             </template>
             <p v-if="audioNote" class="muted" role="status">{{ audioNote }}</p>
-            <p v-if="run.hint && !feedback" class="notice" role="status">{{ hintText }}</p>
+            <p v-if="run.hint && !feedback && !excludedChoice" class="notice" role="status">{{ hintText }}</p>
             <div v-if="feedback" class="notice study-feedback" :class="{ 'needs-review': feedback.outcome !== 'correct' }" role="status">
               <strong>{{ feedbackLabel }}</strong>
               <span v-if="feedback.answer && ['incorrect', 'hint_incorrect'].includes(feedback.outcome)">你的答案 {{ answerLabel }}</span>
-              <span v-if="feedback.expected && feedback.question.kind !== 'trace'">正确答案 {{ feedback.expected }}</span>
+              <span v-if="feedback.expected && feedback.question.kind !== 'trace' && ['incorrect', 'hint_incorrect', 'revealed'].includes(feedback.outcome)">正确答案 {{ feedback.expected }}</span>
               <span v-if="['incorrect','hint_correct','hint_incorrect','trace_failed'].includes(feedback.outcome)">稍后会再次练习这道题。</span>
               <span v-if="retryGuidance">{{ retryGuidance }}</span>
               <button v-if="quiz" class="soft" type="button" @click="playFeedback"><Icon name="sound"/> 播放答案</button>
@@ -782,7 +781,7 @@ onMounted(() => {
       </section>
 
       <section v-else-if="tab === 'home'" class="home">
-        <div class="hero"><svg viewBox="0 0 420 200" aria-hidden="true"><use href="#land"/></svg><section><span class="pill">{{ stage?.grade ?? '一年级' }}</span><h1>{{ stageName }}入门</h1><p>听一听，描一描，读出第一个词。</p></section></div>
+        <div class="hero"><svg viewBox="0 0 420 200" aria-hidden="true"><use href="#land"/></svg><section><span class="pill">{{ stage?.grade ?? '一年级' }}</span><h1>{{ stageName }}入门</h1></section></div>
         <div v-if="sections.length > 1" class="stage-picker"><label>学习阶段 <select :value="stageId" :disabled="busy" @change="selectStage(($event.target as HTMLSelectElement).value)"><option v-for="entry in sections" :key="entry.id" :value="entry.id">{{ entry.grade }} · {{ entry.name }}</option></select></label></div>
         <p v-if="updatedCourse" class="status muted" role="status">课程已更新，学习记录已保留。</p>
         <p v-if="loading" class="status">正在加载课程…</p>
@@ -831,7 +830,20 @@ onMounted(() => {
             <div class="line"><button class="primary" type="submit" :disabled="busy">{{ registering ? '注册' : '登录' }}</button><button class="soft" type="button" :disabled="busy" @click="registering = !registering; error = ''">{{ registering ? '已有账号' : '注册账号' }}</button></div>
           </form>
         </div>
-        <div v-if="user" class="card"><div class="line between"><h3>本周打卡</h3><small>{{ Number(user.today.slice(5, 7)) }} 月</small></div><div class="week"><div v-for="day in dates" :key="day.label">{{ day.label }}<b :class="{ today: day.today, yes: user.checkins.includes(day.date) }">{{ user.checkins.includes(day.date) ? '✓' : day.day }}</b></div></div><p class="muted">{{ studiedToday ? '今天已打卡，明天见！' : '完成一次学习，点亮今天的日历。' }}</p><button class="soft" type="button" @click="togglePronunciation">{{ autoPronounce ? '关闭非听力题自动发音' : '开启非听力题自动发音' }}</button></div>
+        <div v-if="user" class="card">
+          <div class="line between"><h3>本周打卡</h3><small>{{ Number(user.today.slice(5, 7)) }} 月</small></div>
+          <div class="week">
+            <div v-for="day in dates" :key="day.label">
+              {{ day.label }}
+              <b :class="{ today: day.today, yes: user.checkins.includes(day.date) }">
+                <span v-if="user.checkins.includes(day.date)" role="img" aria-label="已打卡">✓</span>
+                <template v-else>{{ day.day }}</template>
+              </b>
+            </div>
+          </div>
+          <p v-if="!studiedToday" class="muted">完成一次学习即可打卡。</p>
+          <button class="soft" type="button" @click="togglePronunciation">{{ autoPronounce ? '关闭非听力题自动发音' : '开启非听力题自动发音' }}</button>
+        </div>
       </section>
     </main>
 
