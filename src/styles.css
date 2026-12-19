@@ -27,6 +27,8 @@ main.wrap{padding:32px 0 70px}
 .node{border-radius:50%;width:84px;height:78px;display:grid;place-items:center;background:#fff;font:bold 36px 'Yu Gothic',sans-serif;color:#829395;border:2px solid var(--line);box-shadow:0 6px #d6e0df;flex:none}
 .node.current{background:#17a78c;color:white;border:none;box-shadow:0 7px #087e70,0 0 0 8px white,0 2px 0 11px #b2e6d6}
 .node.done{background:#ffda85;color:#815119;box-shadow:0 6px #e3ab48;border-color:#fff0bb}
+.node.needs-review{position:relative}
+.node.needs-review::after{content:"";position:absolute;inset:0 1px auto auto;width:14px;height:14px;box-sizing:border-box;border:2px solid white;border-radius:50%;background:#dc681b;pointer-events:none}
 .stop h3{margin:3px 0}.stop .ico{width:17px}.stop small{font-size:13px}
 .primary,.soft,.option{border-radius:14px;font-weight:700;display:inline-flex;align-items:center;justify-content:center;gap:8px;padding:11px 22px}
 .primary,.primary:enabled:hover{background:#068675;color:white;box-shadow:0 4px #045d55}

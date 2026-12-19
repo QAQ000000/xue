@@ -401,6 +401,12 @@ function rowFor(id: string) { return progress.value.lessons.find(row => row.stag
 function isInProgress(id: string) { return activeLessons.value.includes(stageId.value + '/' + id) || !!rowFor(id)?.session }
 function unlocked(item: Lesson) { return completed.value.includes(item.id) || isInProgress(item.id) || item.requires.every(id => completed.value.includes(id)) }
 
+function lessonNodeStatus(item: Lesson) {
+  if (completed.value.includes(item.id)) return pending.value[stageId.value + '/' + item.id] ? '待巩固' : '已完成'
+  if (isInProgress(item.id)) return '学习中'
+  return unlocked(item) ? '可开始' : '未解锁'
+}
+
 function supplementCount(item: Lesson) {
   return course.value && completed.value.includes(item.id) ? supplementSteps(course.value, item, known.value).length : 0
 }
@@ -657,7 +663,6 @@ onMounted(() => {
 }
 .study-keyboard .option:disabled { opacity: .55; }
 .review-round { text-align: center; margin: 0 0 8px; }
-.map-result { display: block; }
 .lesson .action { flex-wrap: wrap; }
 </style>
 
@@ -785,11 +790,17 @@ onMounted(() => {
         <div v-else-if="course?.lessons.length" ref="lessonMap" class="path" :aria-busy="busy">
           <svg class="road" aria-hidden="true"><path :d="road" fill="none" stroke="#d4e4dc" stroke-dasharray="6 14" stroke-linecap="round" stroke-width="8"/></svg>
           <div v-for="(item, index) in course.lessons" :key="item.id" class="stop">
-            <button class="node" :class="{ done: completed.includes(item.id), current: !completed.includes(item.id) && unlocked(item) }" :disabled="busy || !unlocked(item)" :aria-label="`第 ${index + 1} 关 ${item.title}`" type="button" @click="start(item.id)">{{ completed.includes(item.id) ? '✓' : lessonCards(item).map(glyph)[0] ?? index + 1 }}</button>
+            <button
+              class="node"
+              :class="{ done: completed.includes(item.id), current: !completed.includes(item.id) && unlocked(item), 'needs-review': lessonNodeStatus(item) === '待巩固' }"
+              :disabled="busy || !unlocked(item)"
+              :aria-label="`第 ${index + 1} 关 ${item.title} · ${lessonNodeStatus(item)}`"
+              type="button"
+              @click="start(item.id)"
+            >{{ completed.includes(item.id) ? '✓' : lessonCards(item).map(glyph)[0] ?? index + 1 }}</button>
             <div><small>第 {{ index + 1 }} 关　<span lang="ja">{{ lessonCards(item).map(glyph).join('') }}</span></small><h3>{{ item.title }}</h3>
               <button v-if="unlocked(item)" class="primary" :disabled="busy" type="button" @click="start(item.id)">{{ isInProgress(item.id) ? '继续学习' : completed.includes(item.id) ? '再练一次' : '开始学习' }} <Icon name="arrow"/></button>
               <small v-else><Icon name="lock"/> 完成前置关卡解锁</small>
-              <small v-if="completed.includes(item.id)" class="map-result">{{ pending[stageId + '/' + item.id] ? '已完成 · 待巩固' : '已完成' }}</small>
               <button v-if="!isInProgress(item.id) && supplementCount(item)" class="supplement" type="button" :disabled="busy" @click="start(item.id, true)">补充学习 · {{ supplementCount(item) }} 项</button>
             </div>
           </div>

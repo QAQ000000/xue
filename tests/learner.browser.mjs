@@ -68,6 +68,74 @@ async function checkMobileProgress(page) {
   assert.ok(layout.barWidth > 60, 'progress bar remains visible')
 }
 
+async function checkMapStates(browser, base) {
+  const phone = await browser.newPage({ viewport: { width: 414, height: 896 }, isMobile: true, hasTouch: true })
+  const firstNode = phone.locator('.stop .node').first()
+  const layout = () => phone.locator('.stop').evaluateAll(([first, second]) => ({
+    firstHeight: first.getBoundingClientRect().height,
+    secondTop: second.getBoundingClientRect().top,
+  }))
+  const post = async (path, data, status = 200, method = 'post') => {
+    const result = await phone.request[method](base + path, { data })
+    assert.equal(result.status(), status, await result.text())
+  }
+  try {
+    await phone.goto(base)
+    await phone.getByRole('button', { name: /第 1 关.*可开始/ }).waitFor()
+    assert.ok(await phone.getByRole('button', { name: /第 2 关.*未解锁/ }).isDisabled())
+    const guest = await layout()
+    await post('/api/auth/register', { username: 'map_states', password, nickname: '地图回归' }, 201)
+    await phone.reload()
+    await phone.getByRole('button', { name: /可开始/ }).waitFor()
+    await phone.locator('#days').getByText('0 天').waitFor()
+    const fresh = await layout()
+
+    const question = { id: 'h01:listen:e:1', stageId: 'hiragana', lessonId: 'h01', version: 0, kind: 'listen', knowledgeIds: ['e'], target: 'e', options: ['i', 'e', 'o'] }
+    const stats = { firstCorrect: 1, firstWrong: 0, hints: 0, retryCorrect: 0, revealed: 0, skipped: 0, assessed: 1, pending: 0 }
+    const snapshot = { id: 'map-main', source: 'lesson', queue: [question], stats, finished: false }
+    await post('/api/study/session', { scope: 'lesson:hiragana:h01', revision: 0, mutationId: 'start', session: snapshot }, 200, 'put')
+    await phone.reload()
+    await phone.getByRole('button', { name: /第 1 关.*学习中/ }).waitFor()
+    assert.match(await firstNode.getAttribute('class'), /\bcurrent\b/)
+    const inProgress = await layout()
+
+    await post('/api/events', {
+      lessonId: 'h01', version: 0, activityType: 'word', correct: true,
+      knowledgeIds: ['a', 'i', 'u', 'e', 'o', 'word/home'], eventId: 'map-learned',
+    })
+    await post('/api/study/session', {
+      scope: 'lesson:hiragana:h01', revision: 1, mutationId: 'complete', complete: true,
+      session: { ...snapshot, finished: true },
+    }, 200, 'put')
+    await phone.reload()
+    await phone.getByRole('button', { name: /第 1 关.*已完成/ }).waitFor()
+    assert.equal(await firstNode.innerText(), '✓')
+    assert.match(await firstNode.getAttribute('class'), /\bdone\b/)
+    assert.equal(await firstNode.evaluate(node => getComputedStyle(node, '::after').content), 'none')
+    const completed = await layout()
+
+    await post('/api/study/session', {
+      scope: 'practice', revision: 0, mutationId: 'review', complete: true,
+      session: { ...snapshot, id: 'map-review', source: 'mistakes', finished: true, stats: { ...stats, firstCorrect: 0, firstWrong: 1 } },
+      event: { question, outcome: 'incorrect', round: 0, instanceId: '0-0', answer: 'i', expected: 'え' },
+    }, 200, 'put')
+    await phone.reload()
+    await phone.getByRole('button', { name: /第 1 关.*待巩固/ }).waitFor()
+    assert.equal(await firstNode.innerText(), '✓')
+    assert.match(await firstNode.getAttribute('class'), /\bdone\b/)
+    assert.equal(await firstNode.evaluate(node => getComputedStyle(node, '::after').backgroundColor), 'rgb(220, 104, 27)')
+    assert.equal(await phone.locator('.stop').first().getByText('已完成 · 待巩固', { exact: true }).count(), 0)
+    const needsReview = await layout()
+    await checkMobileRoad(phone)
+
+    assert.equal(guest.firstHeight, 114)
+    for (const item of [fresh, inProgress, completed, needsReview]) assert.deepEqual(item, guest)
+    console.log('414px map layout', { guest, fresh, inProgress, completed, needsReview })
+  } finally {
+    await phone.close()
+  }
+}
+
 async function checkSpellingKeyboard(page, textbox, answer) {
   const keypad = page.getByRole('group', { name: '罗马字练习键盘' })
   const keys = keypad.getByRole('button')
@@ -248,6 +316,7 @@ try {
   app = await createApp({ dataDir, adminUsername: admin.username, adminPassword: admin.password })
   const base = await app.listen({ host: '127.0.0.1', port: 0 })
   browser = await chromium.launch({ channel: process.env.HIYORI_CHROME_CHANNEL || 'chrome' })
+  await checkMapStates(browser, base)
   const desktop = await browser.newContext({ viewport: { width: 1366, height: 900 } })
   const mobile = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true })
   const page = await desktop.newPage()
