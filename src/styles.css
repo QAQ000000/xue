@@ -22,7 +22,7 @@ main.wrap{padding:32px 0 70px}
 .hero section{position:relative}.hero h1{margin:10px 0 6px}.pill{display:inline-flex;background:#ffffffab;border-radius:30px;font-weight:700;font-size:13px;padding:5px 12px;color:#21695f}
 .path{position:relative;max-width:500px;margin:4px auto}
 .road{position:absolute;left:0;width:100%;top:0;height:100%;pointer-events:none}
-.stop{position:relative;display:flex;gap:24px;align-items:center;height:124px}
+.stop{position:relative;display:flex;gap:24px;align-items:center;min-height:124px;height:auto;padding-block:8px}
 .stop:nth-child(odd){margin-left:33%}.stop:nth-child(even){margin-left:14%}
 .node{border-radius:50%;width:84px;height:78px;display:grid;place-items:center;background:#fff;font:bold 36px 'Yu Gothic',sans-serif;color:#829395;border:2px solid var(--line);box-shadow:0 6px #d6e0df;flex:none}
 .node.current{background:#17a78c;color:white;border:none;box-shadow:0 7px #087e70,0 0 0 8px white,0 2px 0 11px #b2e6d6}
@@ -57,7 +57,7 @@ progress{width:100%;height:13px;appearance:none;border:0}progress::-webkit-progr
 .grid{display:grid;grid-template-columns:repeat(5,1fr);gap:10px;max-width:680px;margin:20px auto}.grid button{padding:8px;display:block;font-size:25px;min-width:0}.grid small{display:block;font-weight:400}
 dialog{width:min(400px,92%);text-align:center;color:inherit}dialog::backdrop{background:#102c3790}.stats{font-size:26px;font-weight:700;color:var(--teal)}
 @media(max-width:880px){.home{display:block}.hero{height:165px}aside .card{max-width:570px;margin:18px auto}main.wrap{padding-top:18px}nav{gap:2px}nav button{padding:9px 12px}}
-@media(max-width:560px){.brand{font-size:17px;gap:4px}.brand svg{width:33px;height:37px}header .wrap{height:62px}nav button{font-size:14px;padding:8px}nav .ico{display:none}#days{font-size:13px;min-width:0;gap:3px}.hero{height:145px;padding-left:16px;border-radius:20px}.hero>svg{width:50%;height:auto}.hero h1{font-size:24px}.hero section{font-size:12px}.pill{font-size:11px;padding:4px 8px}.stop{height:114px;gap:19px}.node{width:66px;height:62px;font-size:28px}.lesson .card{padding:18px 12px}.lesson h1{font-size:22px}.option{min-width:54px;padding:10px 13px}.grid{gap:7px}.grid button{padding:6px}.soft{padding:9px 13px}.action{gap:14px}}
+@media(max-width:560px){.brand{font-size:17px;gap:4px}.brand svg{width:33px;height:37px}header .wrap{height:62px}nav button{font-size:14px;padding:8px}nav .ico{display:none}#days{font-size:13px;min-width:0;gap:3px}.hero{height:145px;padding-left:16px;border-radius:20px}.hero>svg{width:50%;height:auto}.hero h1{font-size:24px}.hero section{font-size:12px}.pill{font-size:11px;padding:4px 8px}.stop{min-height:114px;gap:19px}.node{width:66px;height:62px;font-size:28px}.lesson .card{padding:18px 12px}.lesson h1{font-size:22px}.option{min-width:54px;padding:10px 13px}.grid{gap:7px}.grid button{padding:6px}.soft{padding:9px 13px}.action{gap:14px}}
 
 @media(max-width:880px){
  &{--dock:calc(66px + env(safe-area-inset-bottom,0px));scroll-padding-bottom:calc(var(--dock) + 16px)}

@@ -17,6 +17,10 @@ const activity = z.union([
   z.object({ type: z.literal('teachTrace'), seconds, items: z.array(stableId).min(1).max(20) }).strict(),
   questionActivity,
   z.object({ type: z.literal('word'), seconds, word: stableId, prompt: title, answer: stableId, choices: z.array(stableId).min(2).max(12), answerIndex: z.number().int().nonnegative().optional() }).strict(),
+  z.object({
+    type: z.literal('sentence'), id: stableId, seconds,
+    text: z.string().min(1).max(240).regex(/^[ぁ-ゖァ-ヺー一-鿿々、。？！・ ]+$/u), zh: title,
+  }).strict(),
   z.object({ type: z.literal('summary'), seconds }).strict(),
 ])
 export const lessonSchema = z.object({
@@ -32,7 +36,7 @@ export const manifestSchema = z.object({
   minutesPerLesson: z.number().int().min(1).max(60).optional(),
   knowledge: z.string().regex(/^knowledge\/[a-z0-9_-]+\.json$/),
   lessons: z.array(z.string().regex(/^lessons\/[a-z0-9_-]+\.json$/)).min(1).max(200),
-  assets: z.record(z.string().regex(/^(sound|trace|word|image)\/[a-z0-9_-]+$/), z.string().regex(/^(audio|images|strokes)\/[a-zA-Z0-9_-]+\.[a-zA-Z0-9]+$/)).default({}),
+  assets: z.record(z.string().regex(/^(sound|trace|word|sentence|image)\/[a-z0-9_-]+$/), z.string().regex(/^(audio|images|strokes)\/[a-zA-Z0-9_-]+\.[a-zA-Z0-9]+$/)).default({}),
 }).strict()
 
 export type CourseManifest = z.infer<typeof manifestSchema>

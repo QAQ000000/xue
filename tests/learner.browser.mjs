@@ -21,54 +21,139 @@ function inspectErrors(page) {
   page.on('console', entry => { if (entry.type() === 'error' && !entry.text().includes('401 (Unauthorized)')) errors.push(entry.text()) })
 }
 
-async function continueLesson(page) {
-  let testedHintReload = false
-  for (let index = 0; index < 60; index++) {
-    if (await page.getByRole('button', { name: '返回地图' }).count()) return
-    const title = await page.locator('.lesson .card h1').innerText()
-    if (title === '跟着描一描' || title === '先认识这个假名') {
-      const paths = await page.locator('.board g[stroke="#c3d8d3"] path').evaluateAll(items => items.map(path => {
-        const total = path.getTotalLength()
-        const count = Math.max(2, Math.ceil(total / 4))
-        const box = path.ownerSVGElement.getBoundingClientRect()
-        return Array.from({ length: count + 1 }, (_, index) => { const point = path.getPointAtLength(total * index / count); return { x: box.left + point.x / 109 * box.width, y: box.top + point.y / 109 * box.height } })
-      }))
-      for (const points of paths) { await page.mouse.move(points[0].x, points[0].y); await page.mouse.down(); for (const point of points.slice(1)) await page.mouse.move(point.x, point.y); await page.mouse.up() }
-      await page.getByRole('button', { name: '检查书写' }).click()
-      if (!(await page.getByRole('button', { name: '继续', exact: true }).isEnabled())) {
-        await page.getByRole('button', { name: '检查书写' }).click()
+async function drawGuide(page) {
+  const strokes = await page.locator('.board g[stroke="#c3d8d3"] path').evaluateAll(paths => paths.map(path => {
+    const length = path.getTotalLength()
+    const segments = Math.max(2, Math.ceil(length / 4))
+    const matrix = path.getScreenCTM()
+    return Array.from({ length: segments + 1 }, (_, index) => {
+      const point = path.getPointAtLength(length * index / segments).matrixTransform(matrix)
+      return { x: point.x, y: point.y }
+    })
+  }))
+  assert.ok(strokes.length)
+  for (const points of strokes) {
+    await page.mouse.move(points[0].x, points[0].y)
+    await page.mouse.down()
+    for (const point of points.slice(1)) await page.mouse.move(point.x, point.y)
+    await page.mouse.up()
+  }
+}
+
+async function continueLesson(page, { exerciseMistakes = false, practice = false, lessonId = 'h01' } = {}) {
+  let firstWrong = 0
+  let hintTested = false
+  let retryWrong = false
+  let retried = false
+  let revealed = false
+  let skipped = false
+  let rounds = 0
+  let normalTotal
+  for (let index = 0; index < 120; index++) {
+    if (await page.getByRole('button', { name: practice ? '返回练习' : '返回地图', exact: true }).count()) {
+      if (exerciseMistakes) {
+        assert.ok(firstWrong >= 2)
+        assert.ok(hintTested)
+        assert.ok(retryWrong)
+        assert.ok(revealed && skipped)
+        assert.equal(rounds, 2)
       }
+      return
+    }
+    const beginRound = page.getByRole('button', { name: '开始巩固', exact: true })
+    if (await beginRound.count()) {
+      retried = true
+      rounds++
+      await beginRound.click()
+      continue
+    }
+    const title = await page.locator('.lesson .card h1').innerText()
+    const progress = await page.locator('.lesson-progress small').innerText()
+    if (exerciseMistakes && !retried) {
+      normalTotal ??= progress.match(/\/\s*(\d+)/)?.[1]
+      assert.equal(progress.match(/\/\s*(\d+)/)?.[1], normalTotal)
+    }
+    if (title === '跟着描一描' || title === '先认识这个假名') {
+      await page.locator('.board svg').scrollIntoViewIfNeeded()
+      await drawGuide(page)
+      await page.getByRole('button', { name: '检查书写', exact: true }).click()
     } else if (title === '试着拼出这个词') {
-      await page.getByRole('button', { name: '查看拼写提示' }).click()
-      const text = await page.locator('.lesson .notice').innerText()
-      await page.getByRole('textbox', { name: '输入罗马字' }).fill(text.replaceAll(' · ', '').toLowerCase())
+      const textbox = page.getByRole('textbox', { name: '输入罗马字' })
+      const word = await page.locator('.lesson .card .big').innerText()
+      const answer = { 'いえ': 'ie', 'えき': 'eki' }[word.trim()]
+      assert.ok(answer, word)
+      await textbox.fill(answer)
+      await textbox.press('Enter')
     } else if (title === '把假名和读音配成对') {
       const chars = page.locator('.lesson .center').nth(0).getByRole('button')
       const readings = page.locator('.lesson .center').nth(1).getByRole('button')
+      const { question, course } = await activeQuestion(page, practice, lessonId)
       const count = await chars.count()
       for (let pair = 0; pair < count; pair++) {
         await chars.nth(pair).click()
-        await readings.nth(count - 1 - pair).click()
+        await readings.and(page.getByRole('button', { name: course.kana[question.keys[pair]][1], exact: true })).click()
       }
     } else if (await page.getByRole('button', { name: '看提示', exact: true }).count()) {
-      if (!testedHintReload) {
-        testedHintReload = true
+      const answer = await resolveAnswer(page, practice, lessonId)
+      if (exerciseMistakes && !retried && firstWrong >= 2 && !hintTested) {
         await page.getByRole('button', { name: '看提示', exact: true }).click()
         await page.locator('.lesson .notice').waitFor()
+        const before = await page.locator('.lesson .option').allTextContents()
         await page.reload()
         await page.getByRole('button', { name: '继续学习' }).click()
-        assert.match(await page.locator('.lesson .notice').innerText(), /一起读|跟着读/)
+        await page.locator('.lesson .option').first().waitFor()
+        assert.deepEqual(await page.locator('.lesson .option').allTextContents(), before)
+        assert.ok(await page.getByRole('button', { name: '看提示', exact: true }).isDisabled())
+        hintTested = true
+      }
+      const options = page.locator('.lesson .option')
+      if (exerciseMistakes && ((!retried && firstWrong < 2) || (retried && !retryWrong))) {
+        const wrong = options.filter({ hasNotText: new RegExp('^' + answer + '$') }).first()
+        await wrong.click()
+        await page.getByText('答错了', { exact: false }).waitFor()
+        if (retried) {
+          retryWrong = true
+          await page.reload()
+          await page.getByRole('button', { name: '继续学习' }).click()
+          await page.locator('.study-feedback').getByText('答错了', { exact: true }).waitFor()
+          assert.equal(await page.locator('.lesson-progress small').innerText(), progress)
+        } else firstWrong++
+        const library = await (await page.request.get(new URL('/api/study/mistakes', page.url()).href)).json()
+        assert.ok(library.items.some(item => item.errors > 0), 'mistake persists before advancing')
+      } else if (exerciseMistakes && rounds === 1 && !revealed) {
+        await page.getByRole('button', { name: '查看答案', exact: true }).click()
+        await page.getByText('已查看答案', { exact: true }).waitFor()
+        revealed = true
+      } else if (exerciseMistakes && rounds === 1 && !skipped) {
+        await page.getByRole('button', { name: '跳过', exact: true }).click()
+        await page.waitForFunction(value => document.querySelector('.lesson-progress small')?.textContent !== value, progress)
+        skipped = true
+        continue
       } else {
-        const options = page.locator('.lesson .option')
-        await options.nth(0).click()
+        await options.and(page.getByRole('button', { name: answer, exact: true })).click()
       }
     }
-    const next = page.locator('.lesson .action button.primary')
-    const previous = await page.locator('.lesson-progress small').innerText()
+    const next = page.getByRole('button', { name: /^(继续|完成)$/ }).last()
     await next.click()
-    await page.waitForFunction(value => document.querySelector('.lesson-progress small')?.textContent !== value, previous)
+    await page.waitForFunction(value => document.querySelector('.lesson-progress small')?.textContent !== value, progress)
   }
   assert.fail('Lesson exceeded the expected number of steps')
+}
+
+async function activeQuestion(page, practice, lessonId) {
+  const scope = practice ? 'practice' : 'lesson:hiragana:' + lessonId
+  const { session } = await (await page.request.get(new URL('/api/study/session?scope=' + encodeURIComponent(scope), page.url()).href)).json()
+  assert.ok(session, 'active study session missing')
+  const question = session.queue[session.cursor]
+  assert.ok(question, 'current question missing')
+  const course = await (await page.request.get(new URL('/api/courses/' + question.stageId + '?version=' + question.version, page.url()).href)).json()
+  return { question, course }
+}
+
+async function resolveAnswer(page, practice, lessonId) {
+  const { question, course } = await activeQuestion(page, practice, lessonId)
+  assert.ok(question.target, 'current multiple-choice answer missing')
+  return course.kana[question.target][question.kind === 'read' ? 1 : 0]
 }
 
 async function importUpdate(app) {
@@ -80,6 +165,7 @@ async function importUpdate(app) {
     type: 'word', seconds: 45, word: 'morning', prompt: 'あさ 的第二拍是哪一个？', answer: 'sa', choices: ['sa', 'a'],
   })
   second.activities[0].questions.unshift(['listen', 'sa', 'sa', 'o'])
+  second.activities.splice(-1, 0, { type: 'sentence', id: 'station-example', seconds: 20, text: 'えき。', zh: '车站。' })
   const manifest = { schemaVersion: 1, courseId: pilot.courseId, gradeId: 'year1', stageId: 'hiragana', version: 1,
     title: '平假名浏览器回归', knowledge: 'knowledge/kana.json', lessons: ['lessons/h01.json', 'lessons/h02.json'], assets: { 'trace/sa': 'strokes/sa.json' } }
   const zip = new ZipFile()
@@ -104,7 +190,14 @@ try {
   const desktop = await browser.newContext({ viewport: { width: 1366, height: 900 } })
   const mobile = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true })
   const page = await desktop.newPage()
+  page.setDefaultTimeout(4000)
   inspectErrors(page)
+  await page.addInitScript(() => {
+    window.utterances = []
+    window.SpeechSynthesisUtterance = class { constructor(text) { this.text = text } }
+    window.speechSynthesis.getVoices = () => [{ lang: 'ja-JP' }]
+    window.speechSynthesis.speak = utterance => window.utterances.push(utterance.text)
+  })
   await page.goto(base)
   await page.getByRole('heading', { name: '平假名入门' }).waitFor()
   const hero = page.locator('.hero')
@@ -117,6 +210,7 @@ try {
   await page.getByLabel('密码').fill(password)
   await page.getByRole('button', { name: '注册', exact: true }).click()
   await page.getByRole('heading', { name: '跟着描一描' }).waitFor()
+  await page.waitForFunction(() => window.utterances.length === 1 && window.utterances[0] === 'あ')
   const board = page.locator('.board svg')
   const box = await board.boundingBox()
   assert.ok(box)
@@ -128,29 +222,23 @@ try {
   assert.equal(await page.getByRole('button', { name: '撤一笔' }).isEnabled(), false)
   await page.getByRole('button', { name: '演示笔顺' }).click()
   await page.locator('.board g[stroke="#ec833d"] path').first().waitFor()
-  const guidePaths = await page.locator('.board g[stroke="#c3d8d3"] path').evaluateAll(paths => paths.map(path => {
-    const total = path.getTotalLength()
-    return Array.from({ length: Math.max(2, Math.ceil(total / 4)) + 1 }, (_, index) => {
-      const point = path.getPointAtLength(total * index / Math.max(2, Math.ceil(total / 4)))
-      const svg = path.ownerSVGElement.getBoundingClientRect()
-      return { x: svg.left + point.x / 109 * svg.width, y: svg.top + point.y / 109 * svg.height }
-    })
-  }))
-  for (const points of guidePaths) {
-    await page.mouse.move(points[0].x, points[0].y)
-    await page.mouse.down()
-    for (const point of points.slice(1)) await page.mouse.move(point.x, point.y)
-    await page.mouse.up()
-  }
+  assert.equal(await page.getByRole('button', { name: '检查书写', exact: true }).isEnabled(), false)
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
+  await page.getByRole('button', { name: '检查书写', exact: true }).click()
+  await page.getByText(/未通过/).waitFor()
+  await page.getByRole('button', { name: '重写', exact: true }).click()
+  await drawGuide(page)
   await page.getByRole('button', { name: '检查书写' }).click()
-  await page.getByText(/优秀|良好|通过/).waitFor()
+  await page.locator('.study-feedback').getByText(/优秀|良好|通过/).waitFor()
   await page.getByRole('button', { name: '继续', exact: true }).click()
   await page.locator('.lesson-progress').getByText(/^2 \/ /).waitFor()
+  await page.waitForFunction(() => window.utterances.join(',') === 'あ,い')
   await page.reload()
   await page.getByRole('button', { name: '继续学习' }).click()
   await page.locator('.lesson-progress').getByText(/^2 \/ /).waitFor()
 
   const phone = await mobile.newPage()
+  phone.setDefaultTimeout(4000)
   inspectErrors(phone)
   await phone.goto(base)
   await phone.getByRole('button', { name: '我的', exact: true }).click()
@@ -185,12 +273,46 @@ try {
   await page.getByRole('button', { name: '继续学习' }).click()
   assert.equal((await previousCourse).status(), 200)
   await page.locator('.lesson-progress').getByText(/^2 \/ /).waitFor()
-  await page.getByRole('button', { name: '退出', exact: true }).click()
-  await page.getByRole('heading', { name: '平假名入门' }).waitFor()
+  await continueLesson(page, { exerciseMistakes: true })
+  await page.getByRole('heading', { name: /读出第一个词.*已通关/ }).waitFor()
+  await page.getByText(/首次正确率/).waitFor()
+  await page.getByRole('button', { name: '返回地图' }).click()
+  await page.getByRole('button', { name: /补充学习.*2 项/ }).waitFor()
+  await page.getByRole('button', { name: '开始学习' }).click()
+  await page.getByRole('heading', { name: /先认识这个假名|跟着描一描/ }).waitFor()
+  assert.match(await page.locator('.lesson .card').innerText(), /さ · sa/)
+  await page.locator(`.board path[d="${importedTrace}"]`).waitFor()
+  await continueLesson(page, { lessonId: 'h02' })
+  await page.getByRole('heading', { name: /找到车站的标记.*已通关/ }).waitFor()
+  await page.waitForFunction(() => window.utterances.includes('えき。'))
+  await page.getByRole('button', { name: '返回地图' }).click()
+  await page.getByRole('button', { name: /补充学习.*1 项/ }).click()
+  await page.getByRole('heading', { name: '读一读这个词' }).waitFor()
+  assert.match(await page.locator('.lesson .card').innerText(), /あさ/)
+  await page.getByRole('button', { name: '完成', exact: true }).click()
+  await page.getByRole('heading', { name: '补充学习完成' }).waitFor()
+  await page.getByRole('button', { name: '返回地图' }).click()
+
+  await phone.setViewportSize({ width: 320, height: 720 })
+  await phone.reload()
+  await phone.getByRole('button', { name: /查看错题/ }).click()
+  await phone.getByRole('heading', { name: '错题库', exact: true }).waitFor()
+  assert.equal(await phone.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true)
+  await phone.goto(base + '/practice')
+  await phone.getByRole('button', { name: /开始强化/ }).click()
+  await continueLesson(phone, { practice: true })
+  await phone.getByRole('heading', { name: /练习完成|强化完成/ }).waitFor()
+  const { session: reinforcement } = await (await phone.request.get(base + '/api/study/session?scope=practice')).json()
+  assert.equal(reinforcement.source, 'weakness')
+  assert.equal(reinforcement.finished, true)
+  assert.ok(reinforcement.stats.firstCorrect > 0)
+
   await page.getByRole('button', { name: '我的', exact: true }).click()
   await page.getByRole('heading', { name: '本周打卡' }).waitFor()
-  assert.ok(errors.every(message => !message.includes('404 (Not Found)')), errors.join('\n'))
-  console.log('Chromium learner browser checks passed at 1366×900 and 390×844, including a live course replacement')
+  assert.equal(await page.getByText('已通关 2 关').count(), 1)
+  assert.equal(await page.getByText('今天已打卡，明天见！').count(), 1)
+  assert.deepEqual(errors, [])
+  console.log('Chromium learner checks passed at 1366px, 390px and 320px, including live course replacement')
 } finally {
   await browser?.close()
   await app?.close()

@@ -68,12 +68,16 @@ function validateContent(manifest: CourseManifest, course: Course) {
   const glyphs = Object.values(course.kana).map(([character]) => character)
   ensure(new Set(glyphs).size === glyphs.length, '知识库中有重复字形')
   if (script) ensure(glyphs.every(character => script.test(character)), '字卡包含本阶段范围外的字形')
+  const sentenceIds = course.lessons.flatMap(lesson => lesson.activities.flatMap(activity => activity.type === 'sentence' ? [activity.id] : []))
+  const sentences = new Set(sentenceIds)
+  ensure(sentences.size === sentenceIds.length, '例句标识重复')
   for (const [key, target] of Object.entries(course.assets)) {
     const [type, id] = key.split('/')
-    const folder = type === 'sound' || type === 'word' ? 'audio/' : type === 'trace' ? 'strokes/' : 'images/'
+    const folder = ['sound', 'word', 'sentence'].includes(type) ? 'audio/' : type === 'trace' ? 'strokes/' : 'images/'
     ensure(target.startsWith(folder), '素材类型不匹配 ' + key)
     if (type === 'sound' || type === 'trace') ensure(Object.hasOwn(course.kana, id), '素材引用未知字卡 ' + key)
     if (type === 'word') ensure(Object.hasOwn(course.words, id), '素材引用未知词条 ' + key)
+    if (type === 'sentence') ensure(sentences.has(id), '素材引用未知例句 ' + key)
     if (type === 'image') ensure(Object.hasOwn(course.words, id) || Object.hasOwn(course.kana, id), '图片引用未知知识点 ' + key)
   }
   const completed = new Map<string, Set<string>>()
@@ -103,6 +107,10 @@ function validateContent(manifest: CourseManifest, course: Course) {
         if ('questions' in activity) for (const [, answer, ...choices] of activity.questions) {
           ensure(validChoices(answer, choices), label + '题目答案或选项错误')
           ensure(choices.every(key => known.has(key)), label + '题目使用未教过的字卡')
+        }
+        if (activity.type === 'sentence') {
+          const available = new Set([...known].map(id => course.kana[id][0]))
+          ensure([...activity.text].every(char => '、。？！・ '.includes(char) || available.has(char)), label + '例句超纲 ' + activity.id)
         }
         const wordId = activity.type === 'word' ? activity.word : 'optionalInput' in activity ? activity.optionalInput : undefined
         if (wordId) {

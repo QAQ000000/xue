@@ -1,4 +1,4 @@
-export type StudyKind = 'trace' | 'word' | 'listen' | 'read' | 'beat' | 'pair' | 'input'
+export type StudyKind = 'trace' | 'word' | 'sentence' | 'listen' | 'read' | 'beat' | 'pair' | 'input'
 export type StudySource = 'lesson' | 'mistakes' | 'weakness'
 export type StudyOutcome = 'introduced' | 'correct' | 'incorrect' | 'hint' | 'hint_correct' | 'hint_incorrect' | 'revealed' | 'skipped' | 'trace_failed'
 export interface StudyQuestion {
@@ -23,6 +23,7 @@ export interface StudyEvent {
   answer?: string
   expected?: string
   score?: number
+  immediateRetry?: boolean
   instanceId: string
 }
 export interface StudyStats {

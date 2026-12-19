@@ -35,7 +35,7 @@ function difficulty(candidate: Candidate) {
 }
 
 function validQuestion(question: StudyQuestion, course: Course, known: ReadonlySet<string>) {
-  if (question.kind === 'word' || !question.knowledgeIds.length) return false
+  if (question.kind === 'word' || question.kind === 'sentence' || !question.knowledgeIds.length) return false
   const cardKeys = [...(question.keys ?? []), ...(question.options ?? []), ...(question.target ? [question.target] : [])]
   if (question.kind === 'trace' && question.key) cardKeys.push(question.key)
   if (cardKeys.some(key => !course.kana[key] || !known.has(key))) return false
@@ -81,7 +81,7 @@ export function selectWeakness(evidence: readonly WeaknessEvidence[], context: C
   const groups = new Map<string, WeaknessEvidence[]>()
   const pairConfusions = new Map<string, Map<string, Set<string>>>()
   for (const item of evidence) {
-    if (influence[item.outcome] === undefined || item.question.kind === 'word') continue
+    if (influence[item.outcome] === undefined || item.question.kind === 'word' || item.question.kind === 'sentence') continue
     const { stageId, kind, knowledgeIds, target, word, key } = item.question
     const focus = word ? 'word/' + word : kind === 'input' ? 'word/' + key : target ?? key ?? [...knowledgeIds].sort().join(',')
     const group = JSON.stringify([stageId, kind, focus])

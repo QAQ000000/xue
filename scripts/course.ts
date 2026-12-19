@@ -34,6 +34,8 @@ if (!source || extra.length || !['validate', 'pack'].includes(command) || (comma
     const pending = [
       ...Object.entries(course.kana).filter(([id, [glyph]]) => hasStandalonePronunciation(glyph) && !course.assets['sound/' + id]),
       ...Object.keys(course.words).filter(id => !course.assets['word/' + id]),
+      ...course.lessons.flatMap(lesson => lesson.activities
+        .flatMap(activity => activity.type === 'sentence' && !course.assets['sentence/' + activity.id] ? [activity.id] : [])),
     ]
     if (pending.length) console.log('缺少 ' + pending.length + ' 项正式录音，试玩可用浏览器日语语音。')
   } catch (error) {

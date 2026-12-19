@@ -72,8 +72,8 @@ test('study migration preserves legacy data and records retries exactly once', a
     const practice = async (outcome, day) => {
       if (day) clock = new Date(day + 'T12:00:00Z')
       const id = 'practice-' + ++number
-      const response = await save({scope:'practice', revision:practiceRevision, mutationId:id, restart:true,
-        session:{...snapshot,id,source:'weakness'},event:{...correct(0,id),outcome}})
+      const response = await save({scope:'practice', revision:practiceRevision, mutationId:id, restart:true, complete:true,
+        session:{...snapshot,id,source:'weakness',finished:true},event:{...correct(0,id),outcome}})
       assert.equal(response.statusCode,200,response.body)
       practiceRevision=response.json().revision
     }

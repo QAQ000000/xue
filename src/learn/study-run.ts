@@ -5,7 +5,6 @@ export interface StudyRun {
   source: StudySource
   queue: StudyQuestion[]
   nextQueue: StudyQuestion[]
-  originalCount: number
   cursor: number
   round: number
   transition: boolean
@@ -18,16 +17,21 @@ export interface StudyRun {
   matched: string[]
   pairChoice: string
   failedTrace: number
+  lastTraceScore?: number
   feedback: StudyEvent | null
 }
 
 export function newRun(queue: StudyQuestion[], source: StudySource, supplement?: boolean): StudyRun {
   return {
-    id: globalThis.crypto?.randomUUID?.() ?? Date.now() + '-' + Math.random().toString(36).slice(2),
-    source, queue, originalCount: queue.length, nextQueue: [], cursor: 0, round: 0, transition: false,
+    id: mutationToken(),
+    source, queue, nextQueue: [], cursor: 0, round: 0, transition: false,
     finished: false, supplement, stats: { firstCorrect: 0, firstWrong: 0, hints: 0, retryCorrect: 0, revealed: 0, skipped: 0, assessed: 0, pending: 0 },
     pendingIds: [], hint: false, typed: '', matched: [], pairChoice: '', failedTrace: 0, feedback: null,
   }
+}
+
+export function mutationToken() {
+  return globalThis.crypto?.randomUUID?.() ?? Date.now() + '-' + Math.random().toString(36).slice(2)
 }
 
 export function shuffled<T>(items: T[], random = Math.random) {
@@ -46,25 +50,37 @@ export function nextQuestion(run: StudyRun, random = Math.random) {
     return
   }
   run.cursor++
-  Object.assign(run, { hint: false, typed: '', matched: [], pairChoice: '', failedTrace: 0, feedback: null })
+  Object.assign(run, { hint: false, typed: '', matched: [], pairChoice: '', failedTrace: 0, lastTraceScore: undefined, feedback: null })
   if (run.cursor < run.queue.length) return
   if (!run.nextQueue.length) {
     run.finished = true
     return
   }
   run.round++
-  run.queue = run.nextQueue.map(question => ({
-    ...question, ...(question.options && { options: shuffled(question.options, random) }),
-    ...(question.keys && { keys: shuffled(question.keys, random) }),
-  }))
+  run.queue = run.nextQueue.map(question => shuffleQuestion(question, random))
   run.nextQueue = []
   run.cursor = 0
   run.transition = true
 }
 
+export function shuffleQuestion(question: StudyQuestion, random = Math.random): StudyQuestion {
+  const options = question.options && shuffled(question.options, random)
+  if (options?.length && options.every((option, index) => option === question.options?.[index])) {
+    options.push(options.shift()!)
+  }
+  if (question.kind === 'pair' && question.keys) {
+    return { ...question, keys: shuffled(question.keys, random), options: shuffled(question.options ?? question.keys, random) }
+  }
+  return { ...question, ...(options && { options }) }
+}
+
 export function recordOutcome(run: StudyRun, outcome: StudyOutcome, details: Pick<StudyEvent, 'answer' | 'expected' | 'score'> = {}): StudyEvent {
   const question = run.queue[run.cursor]
-  const event: StudyEvent = { question, outcome, round: run.round, instanceId: [run.round, run.cursor].join('-'), ...details }
+  const event: StudyEvent = {
+    question, outcome, round: run.round, instanceId: [run.round, run.cursor].join('-'),
+    ...(question.kind === 'trace' && run.failedTrace > 0 ? { immediateRetry: true } : {}),
+    ...details,
+  }
   const stats = run.stats
   if (outcome === 'hint') {
     run.hint = true
@@ -73,6 +89,7 @@ export function recordOutcome(run: StudyRun, outcome: StudyOutcome, details: Pic
   }
   if (outcome === 'trace_failed') {
     run.failedTrace++
+    run.lastTraceScore = details.score
     if (run.failedTrace === 1) return event
   }
   if (outcome !== 'introduced' && !run.round) {
@@ -80,7 +97,7 @@ export function recordOutcome(run: StudyRun, outcome: StudyOutcome, details: Pic
     if (outcome === 'correct' && !run.failedTrace) stats.firstCorrect++
     if (outcome === 'incorrect' || outcome === 'hint_incorrect' || run.failedTrace) stats.firstWrong++
   }
-  if (run.round && outcome === 'correct') stats.retryCorrect++
+  if ((run.round || run.failedTrace) && outcome === 'correct') stats.retryCorrect++
   if (outcome === 'revealed' || outcome === 'skipped') {
     stats[outcome]++
     if (!run.pendingIds.includes(question.id)) run.pendingIds.push(question.id)

@@ -11,6 +11,7 @@ export const chart = [...baseGlyphs].map((glyph, index) => ({ glyph, reading: re
 export type Step =
   | { kind: 'trace'; key: string; supplement?: boolean }
   | { kind: 'word'; key: string; supplement?: boolean }
+  | { kind: 'sentence'; key: string }
   | { kind: 'listen' | 'read' | 'beat'; target: string; options: string[]; word?: string; prompt?: string; retry?: boolean }
   | { kind: 'pair'; keys: string[] }
   | { kind: 'input'; key: string }
@@ -69,6 +70,10 @@ export function buildSteps(course: Course, lesson: Lesson, knownKeys: string[]) 
       introduceWord(activity.word)
       introduce(activity.choices)
       steps.push({ kind: 'beat', target: activity.answer, options: activity.choices, word: activity.word, prompt: activity.prompt })
+    } else if (activity.type === 'sentence') {
+      const glyphs = new Set(activity.text)
+      introduce(Object.entries(course.kana).flatMap(([id, [glyph]]) => glyphs.has(glyph) ? [id] : []))
+      steps.push({ kind: 'sentence', key: activity.id })
     } else if (activity.type !== 'summary') {
       for (const [kind, target, ...options] of activity.questions) {
         introduce(options)
@@ -76,18 +81,16 @@ export function buildSteps(course: Course, lesson: Lesson, knownKeys: string[]) 
       }
       if (activity.optionalInput) {
         const keys = lessonCards(lesson).filter(key => known.has(key) && hasStandalonePronunciation(course.kana[key][0]))
-        if (keys.length > 1) steps.push({ kind: 'pair', keys })
+        for (let offset = 0; offset < keys.length; offset += 5) {
+          const group = keys.slice(offset, offset + 5)
+          if (group.length > 1) steps.push({ kind: 'pair', keys: group })
+        }
         introduceWord(activity.optionalInput)
         steps.push({ kind: 'input', key: activity.optionalInput })
       }
     }
   }
   return steps
-}
-
-export function newAttempt(steps: Step[], supplement?: boolean): Attempt {
-  const id = globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`
-  return { id, supplement, steps, index: 0, independent: 0, assisted: 0, missed: [], selected: null, hint: false, written: false, matched: [], typed: '' }
 }
 
 export function isQuiz(step: Step): step is Extract<Step, { target: string }> {

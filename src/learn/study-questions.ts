@@ -1,7 +1,7 @@
 import type { StudyQuestion } from '../shared/study'
 import type { Course } from '../shared/course'
 import type { Attempt, Step } from './model'
-import { newRun } from './study-run'
+import { newRun, recordOutcome } from './study-run'
 
 export function studyQuestions(steps: Step[], stageId: string, lessonId: string, version: number): StudyQuestion[] {
   const counts = new Map<string, number>()
@@ -12,20 +12,41 @@ export function studyQuestions(steps: Step[], stageId: string, lessonId: string,
     const count = (counts.get(base) ?? 0) + 1
     counts.set(base, count)
     const knowledgeIds = 'target' in step ? (step.word ? ['word/' + step.word, step.target] : [step.target])
-      : step.kind === 'pair' ? step.keys : [step.kind === 'trace' ? step.key : 'word/' + step.key]
+      : step.kind === 'pair' ? step.keys : step.kind === 'sentence' ? [] : [step.kind === 'trace' ? step.key : 'word/' + step.key]
     return { ...step, id: base + ':' + count, stageId, lessonId, version, knowledgeIds }
   })
 }
 
 export function restoreLegacy(legacy: Attempt, stageId: string, lessonId: string, version: number) {
-  const questions = studyQuestions(legacy.steps, stageId, lessonId, version)
+  const original = legacy.steps.filter(step => !('retry' in step && step.retry))
+  const questions = studyQuestions(original, stageId, lessonId, version)
   const run = newRun(questions, 'lesson', legacy.supplement)
-  run.cursor = Math.min(legacy.index, questions.length - 1)
-  run.typed = legacy.typed
-  run.hint = legacy.hint
-  run.matched = legacy.matched
+  const retries = legacy.steps.slice(Math.max(original.length, legacy.index)).flatMap(step => {
+    if (!('target' in step)) return []
+    const match = questions.find(item => item.kind === step.kind && item.target === step.target && item.word === step.word)
+    return match ? [{ ...match, options: step.options }] : []
+  })
+  const uniqueRetries = [...new Map(retries.map(item => [item.id, item])).values()]
+  if (legacy.index >= original.length && uniqueRetries.length) {
+    run.round = 1
+    run.queue = uniqueRetries
+  } else {
+    run.cursor = Math.max(0, Math.min(legacy.index, questions.length - 1))
+    run.nextQueue = uniqueRetries
+  }
+  run.typed = legacy.typed ?? ''
+  run.hint = Boolean(legacy.hint)
+  run.matched = legacy.matched ?? []
   run.stats.firstCorrect = legacy.independent
   run.stats.assessed = legacy.independent + legacy.assisted
+  // The previous format only stored aggregate assisted scores, so no past outcomes are inferred.
+  if (legacy.selected) {
+    const current = run.queue[run.cursor]
+    if (current?.target && current.options?.includes(legacy.selected)) {
+      const correct = current.target === legacy.selected
+      recordOutcome(run, correct && !run.hint ? 'correct' : correct ? 'hint_correct' : 'incorrect', { answer: legacy.selected })
+    }
+  }
   return run
 }
 
@@ -42,6 +63,6 @@ export function expectedAnswer(question: StudyQuestion, course: Course) {
 }
 
 export const kindLabel = {
-  trace: '手写描摹', word: '单词教学', listen: '听音选字', read: '看字选读音',
+  trace: '手写描摹', word: '单词教学', sentence: '例句教学', listen: '听音选字', read: '看字选读音',
   beat: '单词拼读', pair: '假名配对', input: '罗马字拼写',
 } as const
