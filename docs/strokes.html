@@ -29,23 +29,17 @@ small{display:block;margin:14px auto;font-size:12px}a{color:var(--teal)}
 <small>字形与笔顺取自 <a href="https://github.com/KanjiVG/kanjivg/releases/tag/r20260714">KanjiVG</a> © Ulrich Apel<br>提取笔画路径并调整线宽与动画，改编数据按 <a href="https://creativecommons.org/licenses/by-sa/3.0/">CC BY-SA 3.0</a> 共享。</small>
 </main>
 <script src="stroke-data.js"></script>
+<script src="stroke-board.js"></script>
 <script>
-const $=s=>document.querySelector(s),svg=$('svg'),sel=$('select')
+const $=s=>document.querySelector(s),sel=$('select')
 const {groups,paths}=strokeData
-let chars,index,pen
+let chars,index
 for(const [name,str] of Object.entries(groups))sel.add(new Option(name+' · '+str.length+' 字',name))
-function reset(){
- pen=null
- $('#ink').replaceChildren()
- $('#show').replaceChildren()
-}
 function choose(i){
- reset()
  index=(i+chars.length)%chars.length
- const c=chars[index],lines=paths[c]
- $('#count').textContent=c+'　'+lines.length+' 画'
- svg.setAttribute('stroke-width',lines.length>8?3.2:lines.length>5?4:5.5)
- $('#guide').innerHTML=lines.map(d=>'<path d="'+d+'"/>').join('')
+ const c=chars[index]
+ $('#count').textContent=c+'　'+paths[c].length+' 画'
+ mountStrokes(c)
  $('#palette').querySelectorAll('button').forEach((b,n)=>b.classList.toggle('active',n===index))
 }
 function change(){
@@ -61,36 +55,6 @@ function change(){
 sel.onchange=change
 $('#prev').onclick=()=>choose(index-1)
 $('#next').onclick=()=>choose(index+1)
-$('#clear').onclick=reset
-$('#undo').onclick=()=>$('#ink').lastElementChild?.remove()
-$('#play').onclick=()=>{
- const g=$('#show')
- g.replaceChildren()
- let delay=0
- for(const path of $('#guide').children){
- const p=path.cloneNode()
- g.append(p)
- const len=p.getTotalLength(),duration=Math.max(300,len*8)
- p.style.strokeDasharray=len
- p.animate([{strokeDashoffset:len},{strokeDashoffset:0}],{duration,delay,fill:'both'})
- delay+=duration+170
- }
-}
-function point(e){
- const {x,y}=new DOMPoint(e.clientX,e.clientY).matrixTransform(svg.getScreenCTM().inverse())
- return x.toFixed(2)+' '+y.toFixed(2)
-}
-svg.onpointerdown=e=>{
- if(!e.isPrimary||e.button!==0)return
- $('#show').replaceChildren()
- svg.setPointerCapture(e.pointerId)
- pen=document.createElementNS(svg.namespaceURI,'path')
- pen.setAttribute('d','M'+point(e)+'l.01 0')
- $('#ink').append(pen)
-}
-svg.onpointermove=e=>{
- if(pen&&svg.hasPointerCapture(e.pointerId))pen.setAttribute('d',pen.getAttribute('d')+'L'+point(e))
-}
-svg.onlostpointercapture=()=>pen=null
+
 change()
 </script></html>

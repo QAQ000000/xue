@@ -15,19 +15,7 @@ const btn=(label,action,cls='soft')=>`<button class="${cls}" onclick="${action}"
 const primary=(label,action)=>btn(label,action,'primary')
 const kana='あいうえおかきくけこさしすせそたちつてとなにぬねのはひふへほまみむめもや ゆ よらりるれろわ   をん'
 const roma='a i u e o ka ki ku ke ko sa shi su se so ta chi tsu te to na ni nu ne no ha hi fu he ho ma mi mu me mo ya - yu - yo ra ri ru re ro wa - - - wo n'.split(' ')
-const strokes=[
- ['M20 30Q42 32 70 23','M45 12Q27 58 48 81','M63 37C56 69 14 98 17 71C20 47 69 29 82 56Q94 80 61 89'],
- ['M17 22Q12 68 33 77L42 58','M62 25Q81 36 84 62'],
- ['M37 12L61 20','M21 44C91 6 80 75 39 89'],
- ['M37 12L60 19','M24 40L72 31L17 85Q49 54 55 72Q54 89 85 82'],
- ['M12 33Q34 34 54 26','M36 11L36 78Q36 91 15 72C10 60 75 35 82 62Q86 85 59 82','M67 20Q79 24 87 35'],
- ['M11 40Q49 29 54 36Q65 45 49 81Q46 87 34 77','M39 13Q31 55 12 80','M68 26Q82 37 88 54'],
- ['M19 32Q50 29 76 20','M18 51Q52 49 80 38','M38 10Q49 43 71 61L55 58','M27 63Q15 88 66 85'],
- ['M67 11Q50 32 30 46Q26 50 31 54Q55 72 68 89'],
- ['M20 17Q12 59 21 78L29 61','M37 39L87 33','M65 13Q77 75 50 88'],
- ['M23 25Q53 22 75 28','M20 60Q7 85 81 76']
-]
-let state={done:[],dates:[],run:null},run,alt=false,pen=false
+let state={done:[],dates:[],run:null},run,alt=false
 try{state=JSON.parse(localStorage.getItem('hiyori.preview'))||state}catch{}
 function save(){try{localStorage.setItem('hiyori.preview',JSON.stringify(state))}catch{}}
 const date=n=>{let d=new Date();d.setDate(d.getDate()+n);return d}
@@ -106,11 +94,11 @@ function say(text){
 function chart(k=false){
  nav(1);alt=k
  main.innerHTML=`<div class="lesson"><div class="line between"><h2>五十音图</h2><div>${btn('平假名','chart(false)',k?'soft':'primary')} ${btn('片假名','chart(true)',k?'primary':'soft')}</div></div>
- <p class="muted">点字听读音 · あ行与か行可练习描写</p><div class="grid">${[...kana].map((c,i)=>c===' '?'<span></span>':btn((k?String.fromCharCode(c.charCodeAt(0)+96):c)+'<small>'+roma[i]+'</small>','lookup('+i+')','option')).join('')}</div></div>`
+ <p class="muted">点字听读音 · 选择「描写」跟练笔顺</p><div class="grid">${[...kana].map((c,i)=>c===' '?'<span></span>':btn((k?String.fromCharCode(c.charCodeAt(0)+96):c)+'<small>'+roma[i]+'</small>','lookup('+i+')','option')).join('')}</div></div>`
 }
 function lookup(i){
  const c=alt?String.fromCharCode(kana.charCodeAt(i)+96):kana[i]
- modal.innerHTML=`<div class="big">${c}</div><h2>${roma[i]}</h2><p id="audioNote"></p><div class="action">${btn('关闭','modal.close()')}${btn(icon('sound')+' 重听',"say('"+c+"')")}${!alt&&i<10?primary('描写','drill(0,'+i+')'):''}</div>`
+ modal.innerHTML=`<div class="big">${c}</div><h2>${roma[i]}</h2><p id="audioNote"></p><div class="action">${btn('关闭','modal.close()')}${btn(icon('sound')+' 重听',"say('"+c+"')")}${strokeData.paths[c]?primary('描写','drill(0,'+i+')'):''}</div>`
  modal.showModal();say(c)
 }
 const idx=x=>roma.indexOf(x)
@@ -146,7 +134,7 @@ function drill(type,i){
  const steps=i!==undefined?[{kind:'trace',i}]:type===0?[0,1,2,3,4].map(n=>({kind:'trace',i:n+level*5})):type===1?pilot.lessons[level].activities.find(a=>a.type==='challenge').questions.slice(0,5).map(question):[{kind:'pair'}]
  run={level,steps,pos:0,help:[],correct:0,written:[],practice:true,chart:i!==undefined};render()
 }
-function leave(){run.chart?chart():run.practice&&narrow.matches?practice():home()}
+function leave(){run.chart?chart(alt):run.practice&&narrow.matches?practice():home()}
 function advance(){
  run.pos++
  if(!run.practice)save()
@@ -164,25 +152,22 @@ function render(){
  else quiz(s)
 }
 function trace(i){
- $('#task').innerHTML=`<h1>跟着描一描</h1><p class="muted">第 ${i%5+1} 个假名 · ${strokes[i].length} 画　${btn(icon('sound')+' '+kana[i]+' · '+roma[i],"say('"+kana[i]+"')",'')}</p>
- <div class="board"><svg viewBox="0 0 100 100" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="6">${strokes[i].map(d=>'<path stroke="#c7dbd7" d="'+d+'"/>').join('')}<g id="demo"></g></svg><canvas width="800" height="800" aria-label="描写区"></canvas></div>
- <div class="center">${btn('演示笔顺','animateStrokes()')}${btn('重写','resetPen()')}</div><div class="action"><small>可以一直看着范字</small>${primary('下一步','advance()')}</div>`
- say(kana[i]);pen=false
- const canvas=$('canvas'),ctx=canvas.getContext('2d')
- ctx.lineWidth=38;ctx.lineCap='round';ctx.strokeStyle='#087f70'
- function point(e){const r=canvas.getBoundingClientRect();return [(e.clientX-r.x)*800/r.width,(e.clientY-r.y)*800/r.height]}
- canvas.onpointerdown=e=>{canvas.setPointerCapture(e.pointerId);pen=e.pointerId;ctx.beginPath();ctx.moveTo(...point(e));$('#demo').replaceChildren()}
- canvas.onpointermove=e=>{if(pen!==e.pointerId)return;ctx.lineTo(...point(e));ctx.stroke();if(!run.written.includes(i))run.written.push(i)}
- canvas.onlostpointercapture=()=>pen=false
-}
-function resetPen(){const c=$('canvas');c.getContext('2d').clearRect(0,0,800,800);$('#demo').replaceChildren()}
-function animateStrokes(){
- const g=$('#demo');g.replaceChildren()
- document.querySelectorAll('.board svg>path').forEach((p,i)=>{
- const q=p.cloneNode();g.append(q);const n=q.getTotalLength()
- q.style.stroke='#ef9351';q.style.strokeDasharray=n
- q.animate([{strokeDashoffset:n},{strokeDashoffset:0}],{duration:850,delay:i*1000,fill:'both'})
+ const c=run.chart&&alt?String.fromCharCode(kana.charCodeAt(i)+96):kana[i]
+ $('#task').innerHTML=`<h1>跟着描一描</h1>
+ <p class="muted">${strokeData.paths[c].length} 画　${btn(icon('sound')+' '+c+' · '+roma[i],"say('"+c+"')",'')}</p>
+<div class="board">
+<svg viewBox="0 0 109 109" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="5" aria-label="描写区">
+<g id="guide" stroke="#c3d8d3"></g><g id="show" stroke="#ec833d"></g><g id="ink"></g>
+</svg>
+</div>
+<div class="center traceTools"><button class="soft" id="play">演示笔顺</button><button class="soft" id="undo">撤一笔</button><button class="soft" id="clear">重写</button></div>
+ <div class="action"><small>可以一直看着范字</small>${primary(run.chart?'完成':'下一步',run.chart?'leave()':'advance()')}</div>`
+ $('.lesson').insertAdjacentHTML('beforeend','<div class="credit"><small>字形与笔顺取自 <a href="https://github.com/KanjiVG/kanjivg/releases/tag/r20260714">KanjiVG</a> © Ulrich Apel<br>提取笔画路径并调整线宽与动画，改编数据按 <a href="https://creativecommons.org/licenses/by-sa/3.0/">CC BY-SA 3.0</a> 共享。</small></div>')
+ mountStrokes(c,hasInk=>{
+  run.written=run.written.filter(x=>x!==i)
+  if(hasInk)run.written.push(i)
  })
+ say(c)
 }
 function quiz(s){
  const listen=s.kind==='listen',beat=s.kind==='beat',w=run.level?'えき':'いえ'
