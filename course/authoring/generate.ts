@@ -5,6 +5,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { assertCompatible, readCoursePackage } from '../../server/src/course-package.js'
 import type { Course, CourseKnowledge, CourseManifest, Lesson } from '../../src/shared/course.js'
+import { hasStandalonePronunciation } from '../../src/shared/pronunciation.js'
 import { hiragana } from './hiragana.js'
 import { katakana } from './katakana.js'
 import type { LessonDraft } from './types.js'
@@ -28,7 +29,6 @@ const romanRows = [
 
 type Activity = Lesson['activities'][number]
 type Quiz = Extract<Activity, { questions: unknown }>['questions'][number]
-const contextOnly = new Set('をヲぢヂづヅっッーゃゅょャュョ')
 
 function assemble(stage: Stage) {
   const hiraganaStage = stage === 'hiragana'
@@ -72,7 +72,7 @@ function assemble(stage: Stage) {
     return others as [string, string, ...string[]]
   }
 
-  function standalone(key: string) { return !contextOnly.has(knowledge.kana[key][0]) }
+  function standalone(key: string) { return hasStandalonePronunciation(knowledge.kana[key][0]) }
   function question(mode: Quiz[0], target: string, pool: string[]): Quiz {
     assert(standalone(target), '需要放在词境中练习 ' + target)
     return [mode, target, ...choices(target, pool.filter(standalone))]
@@ -107,7 +107,7 @@ function assemble(stage: Stage) {
     if (input) {
       const wordDraft = words.find(word => word[0] === input)
       assert(wordDraft, `${id} 找不到输入词 ${input}`)
-      assert([...wordDraft[1]].every(glyph => !contextOnly.has(glyph)), `${id} 输入词包含需要连写处理的字形`)
+      assert([...wordDraft[1]].every(hasStandalonePronunciation), `${id} 输入词包含需要连写处理的字形`)
     }
     activities.push({ type: 'practice', seconds: input ? 80 : 40, questions, ...(input ? { optionalInput: input } : {}) })
 

@@ -8,6 +8,7 @@ import { api, ApiError, type Grade, type Progress, type User } from './api'
 import type { Course, Lesson } from '../shared/course'
 import { buildSteps, chart, isQuiz, lessonCards, newAttempt, strokePaths, supplementSteps, type Attempt, type Step } from './model'
 import { isCorrectChoice } from '../shared/judging'
+import { hasStandalonePronunciation } from '../shared/pronunciation'
 
 type Tab = 'home' | 'chart' | 'practice' | 'profile'
 type Drill = 'trace' | 'listen' | 'pair'
@@ -49,7 +50,7 @@ const loadError = ref('')
 const loading = ref(true)
 const busy = ref(false)
 const katakana = ref(false)
-const lookup = ref<{ glyph: string; reading: string; key?: string }>()
+const lookup = ref<{ request: number; glyph: string; reading: string; sound?: string; trace?: string }>()
 const lookupDialog = ref<HTMLDialogElement>()
 const pairChoice = ref('')
 const pairNote = ref('')
@@ -58,18 +59,21 @@ const typingNote = ref('')
 const remoteTrace = ref<Record<string, string[]>>({})
 let audio: HTMLAudioElement | undefined
 let voiceGeneration = 0
+let lookupRequest = 0
 
 const sections = computed(() => grades.value.flatMap(grade => grade.stages.map(stage => ({ ...stage, grade: grade.name }))))
 const stage = computed(() => sections.value.find(item => item.id === stageId.value))
 const stageName = computed(() => stage.value?.name ?? '平假名')
 const completed = computed(() => progress.value.lessons.filter(row => row.stageId === stageId.value && row.completed).map(row => row.lessonId))
 const known = computed(() => progress.value.knowledgeByStage[stageId.value] ?? [])
+const knownCards = computed(() => known.value.filter(key => course.value?.kana[key]))
+const standaloneCards = computed(() => knownCards.value.filter(key => hasStandalonePronunciation(course.value!.kana[key][0])))
 const activeCourse = computed(() => runCourse.value ?? course.value)
 const current = computed(() => run.value && !result.value ? run.value.steps[run.value.index] : undefined)
 const quiz = computed(() => current.value && isQuiz(current.value) ? current.value : undefined)
 const card = computed(() => current.value?.kind === 'trace' ? activeCourse.value?.kana[current.value.key] : undefined)
 const traceAsset = computed(() => current.value?.kind === 'trace' ? activeCourse.value?.assets[`trace/${current.value.key}`] : undefined)
-const lookupAsset = computed(() => lookup.value?.key ? course.value?.assets[`trace/${lookup.value.key}`] : undefined)
+const lookupAsset = computed(() => lookup.value?.trace)
 const traceGuide = computed(() => pathsFor(card.value?.[0], traceAsset.value))
 const lookupGuide = computed(() => pathsFor(lookup.value?.glyph, lookupAsset.value))
 const wordImage = computed(() => {
@@ -204,23 +208,33 @@ async function speak(text: string, asset?: string) {
 
 function glyph(key: string) { return activeCourse.value?.kana[key]?.[0] ?? key }
 function reading(key: string) { return activeCourse.value?.kana[key]?.[1] ?? key }
-function speakKana(key: string) { void speak(glyph(key), activeCourse.value?.assets[`sound/${key}`]) }
+function speakKana(key: string) {
+  const value = glyph(key)
+  if (hasStandalonePronunciation(value)) void speak(value, activeCourse.value?.assets[`sound/${key}`])
+}
 function speakWord(key: string) {
   const word = activeCourse.value?.words[key]
   if (word) void speak(word.reading, activeCourse.value?.assets[`word/${key}`])
 }
 function lookupSound() {
-  if (!lookup.value) return
-  const key = lookup.value.key
-  if (key) speakKana(key)
-  else void speak(lookup.value.glyph)
+  const card = lookup.value
+  if (card && hasStandalonePronunciation(card.glyph)) void speak(card.glyph, card.sound)
 }
 
 async function showKana(glyph: string, reading: string) {
-  const key = Object.entries(course.value?.kana ?? {}).find(([, [value]]) => value === glyph)?.[0]
-  lookup.value = { glyph, reading, key }
+  const request = ++lookupRequest
+  stopAudio()
+  lookup.value = { request, glyph, reading }
   await nextTick()
+  if (tab.value !== 'chart' || lookup.value?.request !== request) return
   lookupDialog.value?.showModal()
+  const selected = katakana.value ? 'katakana' : 'hiragana'
+  const data = selected === stageId.value ? course.value
+    : sections.value.some(stage => stage.id === selected) ? await api<Course>(`/api/courses/${selected}`).catch(() => undefined)
+      : undefined
+  if (!lookupDialog.value?.open || lookup.value?.request !== request) return
+  const key = Object.entries(data?.kana ?? {}).find(([, [value]]) => value === glyph)?.[0]
+  if (key && data) lookup.value = { request, glyph, reading, sound: data.assets[`sound/${key}`], trace: data.assets[`trace/${key}`] }
   lookupSound()
 }
 
@@ -315,7 +329,7 @@ async function start(id: string, supplement = false) {
 }
 
 function drill(mode: Drill) {
-  const knownKeys = known.value.filter(key => course.value?.kana[key])
+  const knownKeys = mode === 'trace' ? knownCards.value : standaloneCards.value
   const steps: Step[] = []
   if (mode === 'trace') steps.push(...knownKeys.map(key => ({ kind: 'trace' as const, key })))
   if (mode === 'listen') for (const key of knownKeys) {
@@ -371,7 +385,9 @@ function choose(choice: string) {
   const question = quiz.value
   if (!question || run.value?.selected !== null) return
   void updateRun(next => { next.selected = choice; next.hint ||= !isCorrectChoice(choice, question.target) }).then(() => {
-    if (run.value?.selected !== null && quiz.value) speakKana(quiz.value.target)
+    if (run.value?.selected === null || !quiz.value) return
+    if (quiz.value.word) speakWord(quiz.value.word)
+    else speakKana(quiz.value.target)
   })
 }
 
@@ -494,7 +510,7 @@ onMounted(() => {
           <div class="card">
             <template v-if="current.kind === 'trace' && card">
               <h1>{{ current.supplement ? '先认识这个假名' : '跟着描一描' }}</h1>
-              <p class="muted">{{ traceGuide.length }} 画　<button type="button" lang="ja" @click="speakKana(current.key)"><Icon name="sound"/> {{ card[0] }} · {{ card[1] }}</button></p>
+              <p class="muted">{{ traceGuide.length }} 画　<button v-if="hasStandalonePronunciation(card[0])" type="button" lang="ja" @click="speakKana(current.key)"><Icon name="sound"/> {{ card[0] }} · {{ card[1] }}</button><span v-else><span lang="ja">{{ card[0] }}</span> · 放在词中练读</span></p>
               <StrokeBoard :key="current.key" :paths="traceGuide" @ink="value => { if (run) run.written = value }"/>
             </template>
             <template v-else-if="current.kind === 'word' && currentWord">
@@ -527,7 +543,7 @@ onMounted(() => {
               <div v-else-if="quiz.kind === 'read'" class="big" lang="ja">{{ glyph(quiz.target) }}</div>
               <button v-else-if="quiz.word && currentWord" class="big" type="button" lang="ja" @click="speakWord(quiz.word)">{{ currentWord.display }}</button>
               <div class="center"><button v-for="choice in quiz.options" :key="choice" class="option" :class="{ right: run.selected !== null && choice === quiz.target, wrong: run.selected === choice && choice !== quiz.target }" :disabled="busy || run.selected !== null" type="button" :lang="quiz.kind === 'read' ? undefined : 'ja'" @click="choose(choice)">{{ quiz.kind === 'read' ? reading(choice) : glyph(choice) }}</button></div>
-              <p v-if="run.selected !== null" class="notice" role="status">{{ run.selected === quiz.target ? '答对了！' : quiz.retry ? '跟着读一遍就可以继续。' : '一起读一遍，稍后再试。' }}　<span lang="ja">{{ glyph(quiz.target) }}</span> · {{ reading(quiz.target) }}</p>
+              <p v-if="run.selected !== null" class="notice" role="status">{{ run.selected === quiz.target ? '答对了！' : quiz.retry ? '跟着读一遍就可以继续。' : '一起读一遍，稍后再试。' }}　<span lang="ja">{{ glyph(quiz.target) }}</span><template v-if="quiz.kind !== 'beat'"> · {{ reading(quiz.target) }}</template></p>
               <button v-else class="hint" type="button" :disabled="busy" @click="choose('')">看提示</button>
             </template>
             <p v-if="audioNote" class="muted" role="status">{{ audioNote }}</p>
@@ -570,7 +586,7 @@ onMounted(() => {
         <h1>练习</h1><p class="muted">{{ stageName }} · 复习已学假名</p>
         <div class="card">
           <p v-if="!known.length" class="muted">学过第一个假名后，就可以开始专项练习。</p>
-          <button v-for="item in drills" :key="item.mode" class="tool" type="button" :disabled="known.length < (item.mode === 'trace' ? 1 : 2)" @click="drill(item.mode)"><span><Icon :name="item.icon"/></span><div>{{ item.label }}<small>{{ item.description }}</small></div><Icon name="arrow"/></button>
+          <button v-for="item in drills" :key="item.mode" class="tool" type="button" :disabled="item.mode === 'trace' ? !knownCards.length : standaloneCards.length < 2" @click="drill(item.mode)"><span><Icon :name="item.icon"/></span><div>{{ item.label }}<small>{{ item.description }}</small></div><Icon name="arrow"/></button>
         </div>
       </section>
 
@@ -594,7 +610,16 @@ onMounted(() => {
     </main>
 
     <dialog ref="lookupDialog" :aria-label="lookup?.glyph" @close="stopAudio">
-      <div v-if="lookup"><h1 class="big" lang="ja">{{ lookup.glyph }}</h1><h2>{{ lookup.reading }}</h2><p v-if="audioNote" class="muted" role="status">{{ audioNote }}</p><StrokeBoard :key="lookup.glyph" :paths="lookupGuide"/><div class="action"><button class="soft" type="button" @click="lookupDialog?.close()">关闭</button><button class="primary" type="button" @click="lookupSound"><Icon name="sound"/> 重听</button></div></div>
+      <div v-if="lookup">
+        <h1 class="big" lang="ja">{{ lookup.glyph }}</h1>
+        <h2>{{ hasStandalonePronunciation(lookup.glyph) ? lookup.reading : '放在词中练读' }}</h2>
+        <p v-if="audioNote" class="muted" role="status">{{ audioNote }}</p>
+        <StrokeBoard :key="lookup.glyph" :paths="lookupGuide"/>
+        <div class="action">
+          <button class="soft" type="button" @click="lookupDialog?.close()">关闭</button>
+          <button v-if="hasStandalonePronunciation(lookup.glyph)" class="primary" type="button" @click="lookupSound"><Icon name="sound"/> 重听</button>
+        </div>
+      </div>
     </dialog>
   </div>
 </template>

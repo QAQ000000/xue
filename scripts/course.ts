@@ -4,6 +4,7 @@ import path from 'node:path'
 import { pipeline } from 'node:stream/promises'
 import { ZipFile } from 'yazl'
 import { limit, readCoursePackage } from '../server/src/course-package.js'
+import { hasStandalonePronunciation } from '../src/shared/pronunciation.js'
 
 const [command, source, output, ...extra] = process.argv.slice(2)
 if (!source || extra.length || !['validate', 'pack'].includes(command) || (command === 'pack' && !output?.endsWith('.zip'))) {
@@ -31,7 +32,7 @@ if (!source || extra.length || !['validate', 'pack'].includes(command) || (comma
     }
     console.log(manifest.gradeId + '/' + manifest.stageId + ' v' + manifest.version + ' 验证通过，共 ' + course.lessons.length + ' 关')
     const pending = [
-      ...Object.keys(course.kana).filter(id => !course.assets['sound/' + id]),
+      ...Object.entries(course.kana).filter(([id, [glyph]]) => hasStandalonePronunciation(glyph) && !course.assets['sound/' + id]),
       ...Object.keys(course.words).filter(id => !course.assets['word/' + id]),
     ]
     if (pending.length) console.log('缺少 ' + pending.length + ' 项正式录音，试玩可用浏览器日语语音。')

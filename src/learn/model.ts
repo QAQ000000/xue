@@ -1,5 +1,6 @@
 import strokeSource from '../../docs/stroke-data.js?raw'
 import type { Course, Lesson } from '../shared/course'
+import { hasStandalonePronunciation } from '../shared/pronunciation'
 
 export const strokePaths: Record<string, string[]> = JSON.parse(strokeSource.slice(strokeSource.indexOf('const strokeData =') + 'const strokeData ='.length)).paths
 
@@ -74,7 +75,7 @@ export function buildSteps(course: Course, lesson: Lesson, knownKeys: string[]) 
         steps.push({ kind, target, options })
       }
       if (activity.optionalInput) {
-        const keys = lessonCards(lesson).filter(key => known.has(key))
+        const keys = lessonCards(lesson).filter(key => known.has(key) && hasStandalonePronunciation(course.kana[key][0]))
         if (keys.length > 1) steps.push({ kind: 'pair', keys })
         introduceWord(activity.optionalInput)
         steps.push({ kind: 'input', key: activity.optionalInput })
