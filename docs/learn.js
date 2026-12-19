@@ -1,5 +1,7 @@
 const $=s=>document.querySelector(s), main=$('main'), modal=$('dialog')
 const icons={
+ home:'M3 10L12 3L21 10V21H15V14H9V21H3Z',
+ user:'M16 7A4 4 0 1 1 8 7A4 4 0 1 1 16 7M4 21Q4 14 12 14T20 21Z',
  book:'M12 6Q8 2 2 5V20Q8 17 12 21Q16 17 22 20V5Q16 2 12 6V21',
  grid:'M3 3H10V10H3ZM14 3H21V10H14ZM3 14H10V21H3ZM14 14H21V21H14Z',
  fire:'M10 2C15 6 14 10 17 11L19 7C26 20 13 26 6 20Q0 15 7 8L8 12Q12 9 10 2Z',
@@ -30,6 +32,19 @@ try{state=JSON.parse(localStorage.getItem('hiyori.preview'))||state}catch{}
 function save(){try{localStorage.setItem('hiyori.preview',JSON.stringify(state))}catch{}}
 const date=n=>{let d=new Date();d.setDate(d.getDate()+n);return d}
 const studied=n=>state.dates.includes(date(n).toDateString())
+const narrow=matchMedia('(max-width:880px)')
+let currentTab=0
+function updateTabs(){
+ const tabs=narrow.matches
+  ? [['home','首页','home()'],['grid','50音','chart()'],['pen','练习','practice()'],['user','我的','profile()']]
+  : [['book','学习','home()'],['grid','五十音图','chart()']]
+ $('nav').innerHTML=tabs.map(([key,label,action],i)=>btn(icon(key)+label,action,i===currentTab?'active':'')).join('')
+ $('nav .active')?.setAttribute('aria-current','page')
+}
+narrow.addEventListener('change',()=>{
+ if(!narrow.matches&&currentTab>1&&!$('.lesson'))home()
+ else updateTabs()
+})
 function nav(page){
  window.speechSynthesis?.cancel()
  if(modal.open)modal.close()
@@ -37,13 +52,12 @@ function nav(page){
  let n=studied(0)?0:1
  while(studied(-n))n++
  $('#days').innerHTML=icon('fire')+(n-(studied(0)?0:1))+' 天'
- $('nav').innerHTML=btn(icon('book')+'学习','home()',page===0?'active':'')+btn(icon('grid')+'五十音图','chart()',page===1?'active':'')
+ currentTab=page
+ updateTabs()
 }
 function home(){
  nav(0)
  const next=state.done.includes(0)?1:0
- const tool=(i,t,d,a)=>btn(`<span>${icon(i)}</span><div>${t}<small>${d}</small></div>${icon('arrow')}`,a,'tool')
- const mon=(date(0).getDay()+6)%7
  main.innerHTML=`<div class="home"><div><div class="hero"><svg viewBox="0 0 420 200"><use href="#land"/></svg>
  <section><span class="pill">一年级　·　第一阶段</span><h1>平假名入门</h1>听一听，描一描，读出第一个词。</section></div>
  <div class="path"><svg class="road" viewBox="0 0 500 496" preserveAspectRatio="none"><path d="M112 62 C112 124 207 124 207 186 S112 248 112 310 S207 372 207 434" fill="none" stroke="#d4e4dc" stroke-dasharray="6 14" stroke-linecap="round" stroke-width="8"/></svg>
@@ -52,11 +66,32 @@ function home(){
  return `<div class="stop"><button class="node ${done?'done':locked?'':'current'}" aria-label="第${i+1}关" ${locked?'disabled':'onclick="start('+i+')"'}>${done?'✓':kana[i*5]}</button>
  <div><small>第 ${i+1} 关　${kana.slice(i*5,i*5+5)}</small><h3>${t}</h3>
  ${locked?'<small>'+icon('lock')+(i===1?' 完成上一关解锁':' 后续课程')+'</small>':primary((state.run?.level===i?'继续学习':done?'再练一次':'开始学习')+icon('arrow'),'start('+i+')')}</div></div>`}).join('')}</div></div>
- <aside><div class="card"><div class="line between"><h3>本周打卡</h3><small>${date(0).getMonth()+1} 月</small></div>
- <div class="week">${[...'一二三四五六日'].map((v,i)=>`<div>${v}<b class="${i===mon?'today':''} ${studied(i-mon)?'yes':''}">${studied(i-mon)?'✓':date(i-mon).getDate()}</b></div>`).join('')}</div>
- <div class="muted">${studied(0)?'今天已打卡，明天见！':'完成一关，点亮今天的日历。'}</div></div>
- <div class="card"><h3>专项练习</h3>${tool('pen','手写描摹','跟着笔顺慢慢写','drill(0)')}${tool('sound','听音选字','听一听，选出对应假名','drill(1)')}${tool('pair','假名配对','把假名和读音连起来','drill(2)')}</div>
+ <aside>${weeklyCard()}${practiceCard()}
  <small>体验版 · 开放あ行与か行<br>进度仅保存在当前浏览器中</small></aside></div>`
+}
+function weeklyCard(){
+ const mon=(date(0).getDay()+6)%7
+ return `<div class="card"><div class="line between"><h3>本周打卡</h3><small>${date(0).getMonth()+1} 月</small></div>
+ <div class="week">${[...'一二三四五六日'].map((v,i)=>`<div>${v}<b class="${i===mon?'today':''} ${studied(i-mon)?'yes':''}">${studied(i-mon)?'✓':date(i-mon).getDate()}</b></div>`).join('')}</div>
+ <div class="muted">${studied(0)?'今天已打卡，明天见！':'完成一关，点亮今天的日历。'}</div></div>`
+}
+function practiceCard(){
+ const tool=(i,t,d,a)=>btn(`<span>${icon(i)}</span><div>${t}<small>${d}</small></div>${icon('arrow')}`,a,'tool')
+ return `<div class="card"><h3>专项练习</h3>${tool('pen','手写描摹','跟着笔顺慢慢写','drill(0)')}${tool('sound','听音选字','听一听，选出对应假名','drill(1)')}${tool('pair','假名配对','把假名和读音连起来','drill(2)')}</div>`
+}
+function practice(){
+ nav(2)
+ main.innerHTML=`<section class="mobilePage"><h1>练习</h1><p class="muted">平假名 · ${state.done.includes(0)?'か行':'あ行'}</p>
+ ${practiceCard()}</section>`
+}
+function profile(){
+ nav(3)
+ main.innerHTML=`<section class="mobilePage">
+ <div class="card account"><div class="line">
+ <svg width="72" height="72" aria-hidden="true"><use href="#dog"/></svg>
+ <div><h2>小林 <span class="pill">示例账号</span></h2><small>账号　@kobayashi</small></div></div>
+ <div class="line between"><b>一年级 · 平假名入门</b><small>已通关 ${state.done.length} 关</small></div></div>
+ ${weeklyCard()}<small>体验版 · 学习记录仅保存在当前浏览器中</small></section>`
 }
 const voice=()=>window.speechSynthesis?.getVoices().find(v=>v.lang.toLowerCase().startsWith('ja'))
 function say(text){
@@ -111,14 +146,14 @@ function drill(type,i){
  const steps=i!==undefined?[{kind:'trace',i}]:type===0?[0,1,2,3,4].map(n=>({kind:'trace',i:n+level*5})):type===1?pilot.lessons[level].activities.find(a=>a.type==='challenge').questions.slice(0,5).map(question):[{kind:'pair'}]
  run={level,steps,pos:0,help:[],correct:0,written:[],practice:true,chart:i!==undefined};render()
 }
-function leave(){run.chart?chart():home()}
+function leave(){run.chart?chart():run.practice&&narrow.matches?practice():home()}
 function advance(){
  run.pos++
  if(!run.practice)save()
  render()
 }
 function render(){
- nav(0)
+ nav(run.chart?1:run.practice&&narrow.matches?2:0)
  const s=run.steps[run.pos]
  if(!s)return result()
  main.innerHTML=`<div class="lesson"><div class="line">${btn(icon('close')+' 退出','leave()','')}<progress max="${run.steps.length}" value="${run.pos}"></progress><small>${run.pos+1} / ${run.steps.length}</small></div><section class="card" id="task"></section><p id="audioNote" class="muted"></p></div>`
@@ -215,6 +250,6 @@ function result(){
  main.innerHTML=`<div class="lesson"><div class="card"><svg width="148" height="148"><use href="#dog"/></svg><h1>${run.practice?'专项练习完成':kana[run.level*5]+'行通关，今天已打卡！'}</h1>
  <p class="muted">本次描写 ${run.written.length} 个字 · 首次独立答对 ${run.correct} 题</p>
  ${run.help.length?'<div class="notice">下次再看看　'+run.help.map(i=>kana[i]).join('　')+'</div>':''}
- <div class="action">${btn(run.chart?'返回五十音图':'返回地图','leave()')}${!run.practice&&!run.level?primary('进入か行','start(1)'):primary('查看五十音图','chart()')}</div></div></div>`
+ <div class="action">${btn(run.chart?'返回五十音图':run.practice&&narrow.matches?'返回练习':'返回地图','leave()')}${!run.practice&&!run.level?primary('进入か行','start(1)'):primary('查看五十音图','chart()')}</div></div></div>`
 }
 home()

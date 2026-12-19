@@ -52,3 +52,32 @@ progress{width:100%;height:13px;appearance:none;border:0}progress::-webkit-progr
 dialog{width:min(400px,92%);text-align:center;color:inherit}dialog::backdrop{background:#102c3790}.stats{font-size:26px;font-weight:700;color:var(--teal)}
 @media(max-width:880px){.home{display:block}.hero{height:165px}aside .card{max-width:570px;margin:18px auto}main.wrap{padding-top:18px}nav{gap:2px}nav button{padding:9px 12px}}
 @media(max-width:560px){.brand{font-size:17px;gap:4px}.brand svg{width:33px;height:37px}header .wrap{height:62px}nav button{font-size:14px;padding:8px}nav .ico{display:none}#days{font-size:13px;min-width:0;gap:3px}.hero{height:145px;padding-left:16px;border-radius:20px}.hero>svg{width:50%;height:auto}.hero h1{font-size:24px}.hero section{font-size:12px}.pill{font-size:11px;padding:4px 8px}.stop{height:114px;gap:19px}.node{width:66px;height:62px;font-size:28px}.lesson .card{padding:18px 12px}.lesson h1{font-size:22px}.option{min-width:54px;padding:10px 13px}.grid{gap:7px}.grid button{padding:6px}.soft{padding:9px 13px}.action{gap:14px}}
+
+@media(max-width:880px){
+ :root{--dock:calc(66px + env(safe-area-inset-bottom,0px));scroll-padding-bottom:calc(var(--dock) + 16px)}
+ header{padding-top:env(safe-area-inset-top,0px)}
+ header .wrap{height:62px}
+ header nav{position:fixed;inset:auto 0 0;z-index:10;background:white;border-top:1px solid var(--line);height:var(--dock);padding:0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);display:grid;grid-template-columns:repeat(4,1fr);gap:0}
+ header nav button{height:100%;padding:0;flex-direction:column;justify-content:center;gap:3px;font-size:12px;border-radius:0}
+ header nav .ico{display:block;width:23px;height:23px}
+ header nav .active{background:transparent;box-shadow:inset 0 3px var(--teal)}
+ header nav .active .ico{fill:var(--mint);stroke-width:2.3}
+ .home aside{display:none}
+ main.wrap{padding-bottom:calc(var(--dock) + 28px)}
+ .mobilePage{max-width:570px;margin:auto}
+ .mobilePage .card{margin-bottom:18px}
+ .mobilePage>p{margin:4px 0 20px}
+ .account{background:linear-gradient(120deg,#d5f4eb,#effaf7)}
+ .account .line{gap:14px}
+ .account .between{border-top:1px solid #bfdfd5;padding-top:15px;margin-top:18px;flex-wrap:wrap}
+ .account .pill{font-size:12px;vertical-align:middle}
+ .mobilePage .tool{min-height:80px}
+ .lesson .board{width:min(310px,100%,max(186px,calc(100dvh - 490px)))}
+}
+@media(max-width:370px){
+ .mobilePage .card{padding:16px}
+ .hero section{max-width:53%}
+ .stop:nth-child(odd){margin-left:30%}
+ .stop h3{font-size:15px}
+ .lesson>.line{flex-wrap:wrap}
+}
