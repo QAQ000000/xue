@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>日语学习 · 管理后台原型</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f5f7f8;color:#182e38;font:14px/1.6 "Microsoft YaHei",sans-serif;--brand:#076f65;--line:#e3e9eb}
+header,.card,dialog{background:white;border:1px solid var(--line)}header{border-width:0 0 1px}nav,main{width:min(1100px,94%);margin:auto}
+nav,.row,footer,.brand{display:flex;align-items:center;gap:12px}nav{height:70px;gap:26px}.brand{font-size:18px;font-weight:bold;margin-right:30px;gap:9px}
+button,select,input{font:inherit;color:inherit;background:white;border:1px solid #d2dcdf;border-radius:7px;padding:8px 15px;min-height:39px;max-width:100%}button,select{cursor:pointer}button:hover{background:#eef7f5;border-color:#7caaa6}button:disabled{opacity:.55;cursor:default}
+.primary,.primary:hover{color:white;background:var(--brand);border-color:var(--brand)}.primary:hover{filter:brightness(1.12)}
+.link,nav button{border:0;background:none;color:var(--brand);padding:6px}nav button{height:100%;border-radius:0;color:#63717d;border-bottom:3px solid transparent}nav .on{font-weight:bold;color:var(--brand);border-color:var(--brand)}
+.push{margin-left:auto}small,.muted{color:#657781;font-size:13px}.avatar{background:#e2f1ee;color:var(--brand);border-radius:50%;width:34px;line-height:34px;text-align:center}
+.hero{position:relative;padding:40px 0 30px;overflow:hidden}.hero svg{position:absolute;bottom:0;right:12px;width:320px}h1,h2,p{margin:0}h1{font-size:28px;margin-bottom:6px}h2{font-size:18px}.card{border-radius:14px;overflow:hidden;box-shadow:0 3px 9px #14344205}
+.bar{padding:22px 24px;flex-wrap:wrap}.bar select{font-weight:bold;width:160px}.scroll{overflow:auto}
+table{width:100%;border-collapse:collapse;text-align:left;white-space:nowrap}th,td{padding:19px 15px;border-top:1px solid var(--line)}th{background:#f8fafb;padding-block:12px;font-weight:500;color:#586975;font-size:13px}td:first-child,th:first-child{padding-left:24px}td:last-child,th:last-child{text-align:right;padding-right:24px}
+.name{font-size:16px;max-width:240px;white-space:normal;overflow-wrap:anywhere}.tile{display:inline-grid;place-items:center;font: bold 25px "Yu Mincho",serif;background:#e3f3ef;color:#12776a;width:48px;height:48px;border-radius:12px;flex:none}
+tr:nth-child(2) .tile{background:#ecedfc;color:#595d99}tr:nth-child(3) .tile{background:#fcf0df;color:#966521}
+.status{font-size:12px;background:#edf1f3;color:#5d6d77;border-radius:20px;padding:5px 10px}.ok{color:#13694e;background:#e5f6ed}
+.action{color:var(--brand);margin-left:10px;padding:6px 12px}.note{margin-top:16px}.empty{padding:62px 12px;text-align:center}
+dialog{color:inherit;width:min(460px,94%);padding:24px;border-radius:16px;max-height:92dvh}dialog::backdrop{background:#10273360}dialog p,label{display:block;margin:14px 0;overflow-wrap:anywhere}label input{display:block;width:100%;margin-top:6px}footer{justify-content:flex-end;margin-top:22px;position:sticky;bottom:0;background:white;padding-top:8px}
+#msg{color:#ae4432;overflow-wrap:anywhere}#toast{position:fixed;bottom:25px;left:50%;transform:translateX(-50%);padding:12px 20px;background:#183a39;color:white;border-radius:8px}
+.drawer{margin:0 0 0 auto;height:100dvh;max-height:100dvh;border-radius:0}.tabs{border-bottom:1px solid var(--line);padding-block:12px}.active{background:#def1eb}
+@media(max-width:760px){
+nav{gap:8px;height:58px}.brand{margin:0;font-size:15px}.brand svg{width:28px}.avatar,.hero svg,nav small{display:none}nav button{font-size:13px}.hero{padding:20px 4px}h1{font-size:23px}
+.bar{padding:14px;gap:6px}.bar select{width:115px}.bar button{padding:6px 8px}.bar .primary{width:100%}
+thead{display:none}table,tbody{display:block}tr{display:grid;grid-template-columns:1fr auto;align-items:center;border-top:1px solid var(--line);padding:14px;gap:8px}td,td:first-child,td:last-child{display:block;padding:0;border:0}td:nth-child(2){text-align:right}td:nth-child(3),td:nth-child(4){font-size:12px;color:#62757c}td:nth-child(4){text-align:right}td:last-child{grid-column:1/-1}.name{max-width:42vw}.tile{width:39px;height:39px}.bar input{width:100%}}
+</style>
+<header><nav>
+<div class="brand"><svg width="35" height="36" viewBox="0 0 36 36"><rect width="36" height="36" rx="10" fill="#076f65"/><circle cx="24" cy="10" r="4" fill="#ffc191"/><path fill="white" d="M6 11l11 5v13L6 24zm24 3-11 4v11l11-5z"/></svg>日语学习</div>
+<button id="courses" class="on">课程管理</button><button id="users">用户管理</button><small class="push">交互原型 · 模拟数据</small><b class="avatar">管</b>
+</nav></header>
+<main></main><dialog aria-labelledby="title"></dialog><div id="toast" role="status" hidden></div>
+<script>
+const $=s=>document.querySelector(s), main=$('main'), dlg=$('dialog')
+const esc=v=>String(v).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('"','&quot;')
+const art=`<svg aria-hidden="true" viewBox="0 0 320 112">
+<circle cx="225" cy="50" r="32" fill="#f5b39b"/>
+<path fill="#dbe8e9" d="M0 112Q55 64 94 80L140 112M176 112Q254 55 320 95V112"/>
+<path d="M40 112Q104 87 142 26L169 26Q209 86 282 112" fill="#97bfc1"/>
+<path d="M118 59L142 26H169L195 59L169 48L164 61L147 46L134 57L133 48Z" fill="white"/>
+<path d="M0 112Q48 84 113 100T229 94T320 91V112" fill="#639897"/>
+<path d="M258 112V71M292 112V71M250 82H300M244 68Q275 74 306 68" fill="none" stroke="#245e60" stroke-width="5"/>
+<path d="M64 45q6 -4 11 1q3 -7 10 -6M88 28q6 -3 9 2q4 -6 9 -5" stroke="#639897" stroke-width="2" fill="none"/></svg>`
+const grades=[{name:'一年级',items:['平假名','片假名','基础汉字'].map((name,i)=>({name,symbol:'あア字'[i],count:i===2?0:17,version:[3,1,0][i],date:['12 月 18 日','12 月 12 日','—'][i]}))}]
+let grade=grades[0],timer,dirty=false
+function notify(t){const el=$('#toast');el.textContent=t;el.hidden=false;clearTimeout(timer);timer=setTimeout(()=>el.hidden=true,3000)}
+function overlay(title,body,submit,run){
+ dirty=false
+ dlg.className=submit?'':'drawer'
+ dlg.innerHTML=`<form><div class="row"><h2 id="title">${title}</h2><button class="link push" type="button" id="exit" aria-label="关闭">✕</button></div>${body}<div id="msg" role="alert"></div><footer><button type="button" id="cancel">${submit?'取消':'关闭'}</button>${submit?'<button class="primary" id="save">'+submit+'</button>':''}</footer></form>`
+ $('#exit').onclick=$('#cancel').onclick=()=>dlg.requestClose()
+ dlg.oncancel=e=>{if(dirty&&!confirm('放弃本次修改？'))e.preventDefault()}
+ $('form').oninput=()=>dirty=true
+ $('form').onsubmit=e=>{e.preventDefault();run?.()}
+ dlg.showModal()
+}
+function finish(message){
+ const key=document.activeElement
+ dlg.close()
+ const id=document.activeElement.id
+ render()
+ document.getElementById(id)?.focus({preventScroll:true})
+ notify(message)
+}
+function edit(isGrade,obj){
+ const list=isGrade?grades:grade.items
+ const type=isGrade?'年级':'阶段'
+ overlay((obj?'编辑':'新建')+type,`<label>${type}名称<input autofocus id="name" required maxlength="32" value="${esc(obj?.name||'')}"></label><label>显示顺序<input id="pos" type="number" min="1" required max="${list.length+!obj}" value="${obj?list.indexOf(obj)+1:list.length+1}"></label>`,'保存',()=>{
+  const name=$('#name').value.trim()
+  if(!name||list.some(x=>x!==obj&&x.name===name))return $('#msg').textContent='请填写未使用的名称'
+  if(obj)list.splice(list.indexOf(obj),1)
+  const item=obj||(isGrade?{items:[]}:{count:0,date:'—',symbol:'文',version:0})
+  item.name=name
+  list.splice(Number($('#pos').value)-1,0,item)
+  if(isGrade)grade=item
+  finish(type+'已保存')
+ })
+}
+function upload(item){
+ overlay('导入课程包',`<p>目标　<b>${esc(grade.name)} / ${esc(item.name)}</b></p><p class="muted">选一个样例模拟 ZIP 校验。仅更新本阶段，保留学习记录。不会上传文件。</p>
+ <label>模拟课程包　<select id="pack"><option value="ok">完整包 · ${item.count||8} 关</option><option value="bad">缺少音频的包</option><option value="wrong">其他阶段的包</option></select></label>`,item.count?'导入并覆盖':'首次导入',()=>{
+  const value=$('#pack').value
+  $('#save').disabled=$('#pack').disabled=true
+  $('#msg').textContent='正在校验…'
+  const task=setTimeout(()=>{
+    if(value!=='ok'){
+      $('#msg').textContent=(value==='bad'?'缺少 audio/01.mp3。':'阶段标识不匹配。')+'原内容未变，请重新选择。'
+      $('#save').disabled=$('#pack').disabled=false
+      $('#pack').focus()
+      return
+    }
+    item.count ||= 8
+    item.version++
+    item.date='刚刚'
+    finish('模拟导入成功，当前版本 v'+item.version)
+  },450)
+  dlg.addEventListener('close',()=>clearTimeout(task),{once:true})
+ })
+}
+function render(){
+ main.innerHTML=`<div class="hero"><h1>课程管理</h1><p class="muted">按年级管理学习阶段，导入课程包更新内容。</p>${art}</div>
+ <section class="card"><div class="bar row"><select id="grade" aria-label="选择年级">${grades.map((g,i)=>`<option value="${i}" ${g===grade?'selected':''}>${esc(g.name)}</option>`).join('')}</select>
+ <button id="rename" class="link">编辑年级</button><button id="addG" class="link">＋ 新建年级</button><button class="primary push" id="addS">＋ 新建阶段</button></div>
+ <div class="scroll"><table><thead><tr><th>学习阶段</th><th>课程包</th><th>关卡数</th><th>最近导入</th><th>操作</th></tr></thead><tbody>${grade.items.map((s,i)=>`<tr><td><div class="row"><span class="tile" lang="ja">${s.symbol}</span><div><b class="name" style="display:block">${esc(s.name)}</b><small>阶段 ${String(i+1).padStart(2,'0')}</small></div></div></td>
+ <td><span class="status ${s.count?'ok':''}">${s.count?'● 已导入　v'+s.version:'待导入'}</span></td><td>${s.count} 关</td><td>${s.date}</td>
+ <td><button class="link" id="edit${i}">编辑</button><button class="action" id="upload${i}">导入课程包</button></td></tr>`).join('')}</tbody></table></div>${grade.items.length?'':'<p class="empty">还没有阶段，请先新建阶段，再导入课程包。</p>'}</section>
+ <p class="muted note">共 ${grade.items.length} 个阶段 · ${grade.items.reduce((n,s)=>n+s.count,0)} 关　　演示数据仅在本页有效，刷新后重置。</p>`
+ $('#grade').onchange=e=>{grade=grades[e.target.value];render();$('#grade').focus()}
+ $('#rename').onclick=()=>edit(true,grade)
+ $('#addG').onclick=()=>edit(true)
+ $('#addS').onclick=()=>edit(false)
+ grade.items.forEach((s,i)=>{$('#edit'+i).onclick=()=>edit(false,s);$('#upload'+i).onclick=()=>upload(s)})
+}
+const people=[['小林','平假名',9,26],['阿宁','片假名',4,13],['山茶','平假名',2,3]]
+function users(){
+ main.innerHTML=`<div class="hero"><h1>用户管理</h1><p class="muted">查看学习进度与打卡历史 · 模拟数据</p></div><section class="card"><div class="row bar"><input id="q" type="search" placeholder="按昵称搜索" aria-label="按昵称搜索"></div><table><thead><tr><th>昵称</th><th>学习阶段</th><th>当前进度</th><th>连续打卡</th><th>操作</th></tr></thead><tbody></tbody></table><p class="empty" hidden>没有匹配的用户</p></section>`
+ function filter(){
+  const rows=people.filter(p=>p[0].includes($('#q').value.trim()))
+  $('.empty').hidden=!!rows.length
+  $('tbody').innerHTML=rows.map(([n,s,k,d],i)=>`<tr><td>${n}</td><td>${s}</td><td>第 ${k} 关</td><td>${d} 天</td><td><button class="link" id="detail${i}">查看详情</button></td></tr>`).join('')
+  rows.forEach(([n,s,k,d],i)=>$('#detail'+i).onclick=()=>{
+   overlay(n,'<div class="row tabs"><button class="link" type="button">资料</button><button class="link" type="button">学习记录</button><button class="link" type="button">打卡历史</button></div><p id="info"></p>')
+   const tabs=dlg.querySelectorAll('.tabs button')
+   tabs.forEach((b,j)=>b.onclick=()=>{tabs.forEach(t=>t.classList.toggle('active',t===b));$('#info').textContent=['昵称　'+n,s+' · 第 '+k+' 关学习中，已完成 '+(k-1)+' 关','连续打卡 '+d+' 天，今天已打卡'][j]})
+   tabs[0].click()
+  })
+ }
+ $('#q').oninput=filter;filter()
+}
+for(const [id,fn] of [['courses',render],['users',users]]) $('#'+id).onclick=()=>{document.querySelector('nav .on').classList.remove('on');$('#'+id).classList.add('on');fn()}
+render()
+</script></html>
