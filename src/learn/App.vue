@@ -102,12 +102,12 @@ const promptKeys = 'abcdefghijklmnopqrstuvwxyz'.split('')
 const nextLesson = computed(() => lesson.value && course.value?.lessons.find(item =>
   !completed.value.includes(item.id) && item.requires.every(id => completed.value.includes(id))))
 const isLastQuestion = computed(() => run.value && run.value.cursor + 1 === run.value.queue.length && !run.value.nextQueue.length)
-const hiddenChoice = computed(() => run.value?.hint && quiz.value && quiz.value.options.length > 2
+const excludedChoice = computed(() => run.value?.hint && quiz.value && quiz.value.options.length > 2
   ? quiz.value.options.find(choice => choice !== quiz.value?.target) : undefined)
 const hintText = computed(() => {
   if (current.value?.kind === 'input') return '提示开头按键 ' + expected.value.charAt(0)
   if (current.value?.kind === 'pair') return '先配对 ' + glyph(current.value.keys[0]) + ' · ' + reading(current.value.keys[0])
-  if (hiddenChoice.value) return '已排除一个选项。'
+  if (excludedChoice.value) return '已排除一个选项。'
   if (current.value?.kind === 'beat') return '把整词听一遍，按题目位置数一数。'
   return '提示：留意读音开头 ' + reading(quiz.value?.target ?? '').charAt(0)
 })
@@ -611,6 +611,15 @@ onMounted(() => {
 .study-tools button { min-height: 44px; }
 .study-feedback { display: grid; gap: 4px; overflow-wrap: anywhere; justify-items: center; }
 .study-feedback.needs-review { background: #fff0d9; color: #804619; }
+.option.excluded {
+  flex-direction: column;
+  gap: 2px;
+  background: #eff3f1;
+  color: var(--muted);
+  box-shadow: none;
+}
+.option.excluded .choice-text { text-decoration: line-through; }
+.choice-exclusion { font-size: 11px; line-height: 1; }
 .study-keyboard {
   display: flex;
   flex-wrap: wrap;
@@ -714,7 +723,16 @@ onMounted(() => {
               <button v-if="quiz.kind === 'listen'" class="soft listen" type="button" @click="speakKana(quiz.target)"><Icon name="sound"/> 播放读音</button>
               <div v-else-if="quiz.kind === 'read'" class="big" lang="ja">{{ glyph(quiz.target) }}</div>
               <button v-else-if="quiz.word && currentWord" class="big" type="button" lang="ja" @click="speakWord(quiz.word)">{{ currentWord.display }}</button>
-              <div class="center"><button v-for="choice in quiz.options" :key="choice" class="option" :class="{ right: feedback && choice === quiz.target, wrong: feedback?.answer === choice && choice !== quiz.target }" :disabled="busy || !!feedback || hiddenChoice === choice" type="button" :lang="quiz.kind === 'read' ? undefined : 'ja'" @click="choose(choice)">{{ quiz.kind === 'read' ? reading(choice) : glyph(choice) }}</button></div>
+              <div class="center">
+                <button
+                  v-for="choice in quiz.options" :key="choice" class="option"
+                  :class="{ right: feedback && choice === quiz.target, wrong: feedback?.answer === choice && choice !== quiz.target, excluded: excludedChoice === choice }"
+                  :disabled="busy || !!feedback || excludedChoice === choice" type="button" @click="choose(choice)"
+                >
+                  <span class="choice-text" :lang="quiz.kind === 'read' ? undefined : 'ja'">{{ quiz.kind === 'read' ? reading(choice) : glyph(choice) }}</span>
+                  <span v-if="excludedChoice === choice" class="choice-exclusion">已排除</span>
+                </button>
+              </div>
             </template>
             <p v-if="audioNote" class="muted" role="status">{{ audioNote }}</p>
             <p v-if="run.hint && !feedback" class="notice" role="status">{{ hintText }}</p>
