@@ -6,11 +6,13 @@ import { registerAdmin } from './admin.js'
 import { registerAuth, requireAdmin, type AuthOptions } from './auth.js'
 import { registerCourseRoutes } from './course.js'
 import { createDb } from './db.js'
+import { registerStudy } from './study.js'
 import { createStudyCalendar, registerLearning } from './learning.js'
 
 type AppOptions = AuthOptions & {
   dataDir?: string
   studyTimeZone?: string
+  studyDate?: () => Date
   publicDir?: string
   logger?: boolean
 }
@@ -20,12 +22,13 @@ export async function createApp(options: AppOptions = {}) {
   const store = createDb(options.dataDir)
   app.addHook('onClose', async () => { store.sqlite.close() })
   try {
-    const today = createStudyCalendar(options.studyTimeZone ?? 'Asia/Shanghai')
+    const today = createStudyCalendar(options.studyTimeZone ?? 'Asia/Shanghai', options.studyDate)
     await registerAuth(app, store, options)
     app.get('/api', async () => ({ service: 'hiyori' }))
     app.get('/api/health', async () => ({ ok: true, service: 'hiyori' }))
     registerCourseRoutes(app, store, requireAdmin)
     registerLearning(app, store, today)
+    registerStudy(app, store, today)
     registerAdmin(app, store, today)
     const publicDir = path.resolve(options.publicDir ?? path.join('dist', 'client'))
     const hasClient = fs.existsSync(path.join(publicDir, 'index.html'))

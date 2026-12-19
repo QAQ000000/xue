@@ -31,9 +31,9 @@ const eventInput = z.object({
   eventId: z.string().min(1).max(128).optional(),
 })
 
-export function createStudyCalendar(timeZone: string) {
+export function createStudyCalendar(timeZone: string, clock = () => new Date()) {
   const formatter = new Intl.DateTimeFormat('sv-SE', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' })
-  return () => formatter.format(new Date())
+  return () => formatter.format(clock())
 }
 
 export function getStreak(days: string[], today: string) {

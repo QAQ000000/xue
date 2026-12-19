@@ -1,0 +1,228 @@
+import type { FastifyInstance } from 'fastify'
+import { z } from 'zod'
+import { stableId } from '../../src/shared/course.js'
+import { requireUser } from './auth.js'
+import { getCourse } from './course.js'
+import { migrate, type AppDb } from './db.js'
+
+const kinds = z.enum(['trace', 'word', 'listen', 'read', 'beat', 'pair', 'input'])
+const sources = z.enum(['lesson', 'mistakes', 'weakness'])
+const outcomes = z.enum(['introduced', 'correct', 'incorrect', 'hint', 'hint_correct', 'hint_incorrect', 'revealed', 'skipped', 'trace_failed'])
+const token = z.string().min(1).max(240)
+const counter = z.number().int().min(0).max(2_147_483_647)
+const scope = z.string().regex(/^(practice|lesson:[a-z0-9_-]{1,64}:[a-z0-9_-]{1,64})$/)
+const question = z.object({
+  id: token, stageId: stableId, lessonId: stableId, version: counter, kind: kinds,
+  knowledgeIds: z.array(z.string().regex(/^(word\/)?[a-z0-9][a-z0-9_-]{0,63}$/)).max(100),
+  target: stableId.optional(), options: z.array(stableId).max(100).optional(),
+  word: stableId.optional(), prompt: z.string().max(240).optional(), key: stableId.optional(),
+  keys: z.array(stableId).max(100).optional(), supplement: z.boolean().optional(),
+})
+const event = z.object({
+  question, outcome: outcomes, round: counter, answer: z.string().max(512).optional(),
+  expected: z.string().max(512).optional(), score: z.number().finite().min(0).max(100).optional(), instanceId: token,
+})
+const stats = z.object({
+  firstCorrect: counter, firstWrong: counter, hints: counter, retryCorrect: counter,
+  revealed: counter, skipped: counter, assessed: counter, pending: counter,
+}).passthrough()
+const session = z.object({
+  id: token, source: sources, queue: z.array(question).max(5000), stats, finished: z.boolean().default(false),
+}).passthrough()
+const mutation = z.object({ scope, revision: counter, mutationId: token, session, event: event.optional(), complete: z.boolean().optional(), restart: z.boolean().optional() })
+const status = z.enum(['pending', 'consolidating', 'mastered'])
+type Outcome = z.infer<typeof outcomes>
+
+export function registerStudy(app: FastifyInstance, store: AppDb, today: () => string) {
+  const { sqlite } = store
+  migrate(sqlite, 3, `
+    CREATE TABLE study_attempt_sessions (
+      user_id INTEGER NOT NULL REFERENCES users(id), scope TEXT NOT NULL, revision INTEGER NOT NULL,
+      session TEXT NOT NULL, PRIMARY KEY (user_id, scope)
+    );
+    CREATE TABLE study_mutations (
+      user_id INTEGER NOT NULL REFERENCES users(id), scope TEXT NOT NULL, mutation_id TEXT NOT NULL,
+      revision INTEGER NOT NULL, PRIMARY KEY(user_id, scope, mutation_id)
+    );
+    CREATE TABLE study_attempt_events (
+      id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id), scope TEXT NOT NULL,
+      attempt_id TEXT NOT NULL, instance_id TEXT NOT NULL, stage_id TEXT NOT NULL REFERENCES course_stages(id),
+      lesson_id TEXT NOT NULL, question_id TEXT NOT NULL, version INTEGER NOT NULL, kind TEXT NOT NULL,
+      source TEXT NOT NULL, outcome TEXT NOT NULL, round INTEGER NOT NULL, question TEXT NOT NULL,
+      answer TEXT, expected TEXT, score REAL, created_at TEXT NOT NULL, day TEXT NOT NULL
+    );
+    CREATE INDEX study_attempt_events_user ON study_attempt_events (user_id, id);
+    CREATE UNIQUE INDEX study_attempt_events_result ON study_attempt_events (user_id, attempt_id, instance_id)
+      WHERE outcome NOT IN ('hint', 'trace_failed');
+    CREATE UNIQUE INDEX study_attempt_events_hint ON study_attempt_events (user_id, attempt_id, instance_id) WHERE outcome = 'hint';
+    CREATE TABLE study_mistakes (
+      user_id INTEGER NOT NULL REFERENCES users(id), stage_id TEXT NOT NULL REFERENCES course_stages(id),
+      lesson_id TEXT NOT NULL, question_id TEXT NOT NULL, question TEXT NOT NULL,
+      last_answer TEXT, expected TEXT, errors INTEGER NOT NULL DEFAULT 0, hints INTEGER NOT NULL DEFAULT 0,
+      skips INTEGER NOT NULL DEFAULT 0, reveals INTEGER NOT NULL DEFAULT 0, failures INTEGER NOT NULL DEFAULT 0,
+      first_error_at TEXT NOT NULL, last_error_at TEXT NOT NULL, last_reviewed_at TEXT, last_success_day TEXT,
+      status TEXT NOT NULL DEFAULT 'pending', streak INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY (user_id, stage_id, lesson_id, question_id)
+    );
+    CREATE INDEX study_mistakes_user_status ON study_mistakes (user_id, status, last_error_at);
+    CREATE TABLE study_preferences (
+      user_id INTEGER PRIMARY KEY REFERENCES users(id), auto_pronounce INTEGER NOT NULL CHECK (auto_pronounce IN (0, 1))
+    );
+  `)
+  const authenticated = { preHandler: requireUser }
+  const selectSession = sqlite.prepare('SELECT revision, session FROM study_attempt_sessions WHERE user_id = ? AND scope = ?')
+  const getSession = (user: number, key: string) => {
+    const row = selectSession.get(user, key) as { revision: number; session: string } | undefined
+    return row ? { revision: row.revision, session: JSON.parse(row.session) } : { revision: 0, session: null }
+  }
+
+  app.get('/api/study/session', authenticated, async (request, reply) => {
+    const input = z.object({ scope }).safeParse(request.query)
+    if (!input.success) return reply.code(400).send({ error: 'invalid_scope' })
+    return getSession(request.user!.id, input.data.scope)
+  })
+  app.put('/api/study/session', { ...authenticated, bodyLimit: 2 * 1024 * 1024 }, async (request, reply) => {
+    const input = mutation.safeParse(request.body)
+    if (!input.success) return reply.code(400).send({ error: 'invalid_study_mutation' })
+    const user = request.user!.id
+    const change = input.data
+    const [, stage, lesson] = change.scope.split(':')
+    const main = change.scope !== 'practice'
+    if (main !== (change.session.source === 'lesson') || Boolean(change.complete) !== change.session.finished) {
+      return reply.code(400).send({ error: 'invalid_study_scope' })
+    }
+    const questionRefs = [...change.session.queue, ...(change.event ? [change.event.question] : [])]
+    const version = questionRefs[0]?.version
+    if (main && (version === undefined || questionRefs.some(item => item.version !== version))) {
+      return reply.code(400).send({ error: 'invalid_study_version' })
+    }
+    const courses = new Map<string, ReturnType<typeof getCourse>>()
+    for (const item of questionRefs) {
+      const key = item.stageId + '/' + item.version
+      if (!courses.has(key)) courses.set(key, getCourse(store, item.stageId, item.version))
+      const course = courses.get(key)
+      if ((main && (stage !== item.stageId || lesson !== item.lessonId)) || !course?.lessons.some(entry => entry.id === item.lessonId) ||
+        !item.knowledgeIds.every(id => id.startsWith('word/') ? Object.hasOwn(course.words, id.slice(5)) : Object.hasOwn(course.kana, id)) ||
+        ![item.target, ...item.options ?? [], ...item.keys ?? []].every(id => !id || Object.hasOwn(course.kana, id)) ||
+        (item.word && !Object.hasOwn(course.words, item.word)) ||
+        (item.key && !Object.hasOwn(['input', 'word'].includes(item.kind) ? course.words : course.kana, item.key))) {
+        return reply.code(400).send({ error: 'invalid_study_question' })
+      }
+    }
+    const result = sqlite.transaction(() => {
+      const existing = getSession(user, change.scope)
+      if (sqlite.prepare('SELECT 1 FROM study_mutations WHERE user_id=? AND scope=? AND mutation_id=?').get(user, change.scope, change.mutationId)) return existing
+      const replaced = existing.session && existing.session.id !== change.session.id
+      if (existing.revision !== change.revision || (replaced && !(change.restart && (existing.session.finished || !main))) ||
+        (existing.session?.finished && !replaced)) return null
+      if (!replaced && existing.session && main && existing.session.queue[0]?.version !== version) return null
+      const now = new Date().toISOString()
+      const day = today()
+      if (change.event) recordEvent(user, change, change.event, now, day)
+      if (change.complete && main) {
+        const { firstCorrect, hints } = change.session.stats
+        sqlite.prepare(`INSERT INTO lesson_progress (user_id,stage_id,lesson_id,completed,current_activity,independent_correct,assisted_correct,version,session,updated_at)
+          VALUES (?,?,?,1,0,?,?,?,NULL,?) ON CONFLICT(user_id,stage_id,lesson_id) DO UPDATE SET completed=1,session=NULL,
+          independent_correct=max(independent_correct,excluded.independent_correct), assisted_correct=max(assisted_correct,excluded.assisted_correct),
+          version=excluded.version,updated_at=excluded.updated_at`).run(user, stage, lesson, firstCorrect, hints, version, now)
+      }
+      const revision = existing.revision + 1
+      sqlite.prepare(`INSERT INTO study_attempt_sessions VALUES (?,?,?,?)
+        ON CONFLICT(user_id,scope) DO UPDATE SET revision=excluded.revision,session=excluded.session`)
+        .run(user, change.scope, revision, JSON.stringify(change.session))
+      sqlite.prepare('INSERT INTO study_mutations VALUES (?,?,?,?)').run(user, change.scope, change.mutationId, revision)
+      return { revision, session: change.session }
+    }).immediate()
+    if (!result) return reply.code(409).send({ error: 'study_conflict', ...getSession(user, change.scope) })
+    return result
+  })
+
+  function recordEvent(user: number, change: z.infer<typeof mutation>, entry: z.infer<typeof event>, now: string, day: string) {
+    const item = entry.question
+    const key = [user, item.stageId, item.lessonId, item.id] as const
+    const stored = sqlite.prepare(`INSERT OR IGNORE INTO study_attempt_events
+      (user_id,scope,attempt_id,instance_id,stage_id,lesson_id,question_id,version,kind,source,outcome,round,question,answer,expected,score,created_at,day)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(user, change.scope, change.session.id, entry.instanceId, item.stageId, item.lessonId, item.id,
+      item.version, item.kind, change.session.source, entry.outcome, entry.round, JSON.stringify(item), entry.answer ?? null, entry.expected ?? null, entry.score ?? null, now, day)
+    if (!stored.changes) return
+    const outcome: Outcome = entry.outcome
+    if (outcome === 'introduced' || (item.kind === 'trace' && ['correct','hint_correct','skipped','revealed'].includes(outcome))) {
+      const learn = sqlite.prepare('INSERT OR IGNORE INTO user_knowledge (user_id,stage_id,knowledge_id,learned_at) VALUES (?,?,?,?)')
+      for (const id of item.knowledgeIds) learn.run(user, item.stageId, id, now)
+    }
+    sqlite.prepare('INSERT OR IGNORE INTO checkins (user_id,day) VALUES (?,?)').run(user, day)
+    sqlite.prepare('UPDATE users SET last_seen_at=? WHERE id=?').run(now, user)
+    if (outcome === 'introduced') return
+    if (outcome === 'correct') {
+      const prior = sqlite.prepare('SELECT streak,last_success_day FROM study_mistakes WHERE user_id=? AND stage_id=? AND lesson_id=? AND question_id=?')
+        .get(...key) as { streak: number; last_success_day: string | null } | undefined
+      if (!prior) return
+      const count = entry.round === 0 && prior.last_success_day !== day
+      const streak = prior.streak + Number(count)
+      sqlite.prepare(`UPDATE study_mistakes SET last_reviewed_at=?,status=?,streak=?,last_success_day=?
+        WHERE user_id=? AND stage_id=? AND lesson_id=? AND question_id=?`)
+        .run(now, streak >= 3 ? 'mastered' : 'consolidating', streak, count ? day : prior.last_success_day, ...key)
+      return
+    }
+    const errors = Number(outcome === 'incorrect' || outcome === 'hint_incorrect')
+    const hints = Number(outcome === 'hint')
+    const skips = Number(outcome === 'skipped')
+    const reveals = Number(outcome === 'revealed')
+    const failures = Number(outcome === 'trace_failed')
+    sqlite.prepare(`INSERT INTO study_mistakes
+      (user_id,stage_id,lesson_id,question_id,question,last_answer,expected,errors,hints,skips,reveals,failures,first_error_at,last_error_at,last_success_day)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,NULL) ON CONFLICT(user_id,stage_id,lesson_id,question_id) DO UPDATE SET
+      question=excluded.question,last_answer=coalesce(excluded.last_answer,last_answer),expected=coalesce(excluded.expected,expected),
+      errors=errors+excluded.errors,hints=hints+excluded.hints,skips=skips+excluded.skips,reveals=reveals+excluded.reveals,
+      failures=failures+excluded.failures,last_error_at=excluded.last_error_at,status='pending',streak=0,
+      last_success_day=CASE WHEN last_success_day=? THEN last_success_day ELSE NULL END`)
+      .run(...key, JSON.stringify(item), outcome === 'hint_correct' ? null : entry.answer ?? null, entry.expected ?? null,
+        errors,hints,skips,reveals,failures,now,now,day)
+  }
+
+  app.get('/api/study/pending', authenticated, async request => {
+    const rows = sqlite.prepare(`SELECT stage_id || '/' || lesson_id AS key,count(*) AS count
+      FROM study_mistakes WHERE user_id=? AND status!='mastered' GROUP BY stage_id,lesson_id`).all(request.user!.id) as { key: string; count: number }[]
+    return { lessons: Object.fromEntries(rows.map(row => [row.key, row.count])) }
+  })
+
+  app.get('/api/study/mistakes', authenticated, async (request, reply) => {
+    const input = z.object({ stageId: stableId.optional(), gradeId: stableId.optional(), lessonId: stableId.optional(),
+      status: status.optional(), kind: kinds.optional(), sort: z.enum(['recent','errors']).default('recent'),
+      page: z.coerce.number().int().min(1).max(10_000).default(1),
+      pageSize: z.coerce.number().int().min(1).max(100).default(20),
+    }).safeParse(request.query)
+    if (!input.success) return reply.code(400).send({ error: 'invalid_mistake_filter' })
+    const filter = input.data
+    const clauses = ['m.user_id=?']
+    const args: (string | number)[] = [request.user!.id]
+    for (const [field, value] of [['m.stage_id', filter.stageId], ['s.grade_id', filter.gradeId],
+      ['m.lesson_id', filter.lessonId], ["json_extract(m.question,'$.kind')", filter.kind]] as const) {
+      if (value) { clauses.push(field + '=?'); args.push(value) }
+    }
+    const counts = { pending: 0, consolidating: 0, mastered: 0 }
+    const from = ' FROM study_mistakes m JOIN course_stages s ON s.id=m.stage_id WHERE '
+    for (const row of sqlite.prepare('SELECT m.status,count(*) AS count' + from + clauses.join(' AND ') + ' GROUP BY m.status').all(...args) as { status: keyof typeof counts; count: number }[]) counts[row.status] = row.count
+    if (filter.status) { clauses.push('m.status=?'); args.push(filter.status) }
+    const order = filter.sort === 'errors' ? '(m.errors+m.failures) DESC,' : ''
+    const rows = sqlite.prepare(`SELECT m.question,m.expected,m.last_answer AS lastAnswer,m.errors,m.hints,m.skips,m.reveals,m.failures,
+      m.first_error_at AS firstErrorAt,m.last_error_at AS lastErrorAt,m.last_reviewed_at AS lastReviewedAt,m.status,m.streak,
+      s.grade_id AS gradeId` + from + clauses.join(' AND ') +
+      ' ORDER BY ' + order + 'm.last_error_at DESC,m.stage_id,m.lesson_id,m.question_id LIMIT ? OFFSET ?')
+      .all(...args, filter.pageSize, (filter.page - 1) * filter.pageSize) as { question: string }[]
+    return { items: rows.map(row => ({ ...row, question: JSON.parse(row.question) })), counts,
+      total: filter.status ? counts[filter.status] : Object.values(counts).reduce((sum, count) => sum + count, 0),
+      page: filter.page, pageSize: filter.pageSize }
+  })
+  app.get('/api/study/preferences', authenticated, async request => {
+    const preference = sqlite.prepare('SELECT auto_pronounce FROM study_preferences WHERE user_id=?').get(request.user!.id) as { auto_pronounce: number } | undefined
+    return { autoPronounce: preference?.auto_pronounce !== 0 }
+  })
+  app.patch('/api/study/preferences', authenticated, async (request, reply) => {
+    const preference = z.object({ autoPronounce: z.boolean() }).safeParse(request.body)
+    if (!preference.success) return reply.code(400).send({ error: 'invalid_study_preferences' })
+    sqlite.prepare('INSERT INTO study_preferences VALUES (?,?) ON CONFLICT(user_id) DO UPDATE SET auto_pronounce=excluded.auto_pronounce')
+      .run(request.user!.id, Number(preference.data.autoPronounce))
+    return preference.data
+  })
+}
