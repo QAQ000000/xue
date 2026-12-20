@@ -39,6 +39,8 @@ export function useStudySounds() {
   let activeGain: GainNode | undefined
   let activeCue: Cue | undefined
   let pendingSpeech: number | undefined
+  let speechActive = false
+  let scale = 1
 
   onMounted(() => {
     if (!window.OfflineAudioContext) return
@@ -74,7 +76,7 @@ export function useStudySounds() {
     pendingSpeech = undefined
   }
 
-  function play(name: Cue, speechActive: boolean, pair = false) {
+  function play(name: Cue, pair = false) {
     const cue = cues[name]
     const prefs = settings.value
     const buffer = buffers.get(name)
@@ -84,12 +86,8 @@ export function useStudySounds() {
     const source = context.createBufferSource()
     const gain = context.createGain()
     source.buffer = buffer
-    const level = cue.volume * prefs.volume / 100 * (pair ? .65 : 1)
-    if (pair) {
-      gain.gain.setValueAtTime(level, context.currentTime)
-      gain.gain.setValueAtTime(level, context.currentTime + .10)
-      gain.gain.linearRampToValueAtTime(0, context.currentTime + .14)
-    } else gain.gain.value = level
+    scale = pair ? .65 : 1
+    gain.gain.value = cue.volume * prefs.volume / 100 * scale
     source.connect(gain).connect(context.destination)
     source.onended = () => {
       if (active === source) {
@@ -101,7 +99,7 @@ export function useStudySounds() {
       gain.disconnect()
     }
     try {
-      source.start(0, 0, pair ? .14 : buffer.duration)
+      source.start()
       active = source
       activeGain = gain
       activeCue = name
@@ -113,20 +111,32 @@ export function useStudySounds() {
     }
   }
 
-  function feedback(name: 'correct' | 'incorrect', speechActive: boolean, pronounce?: () => void) {
+  function feedback(name: 'correct' | 'incorrect', pronounce?: () => void) {
     cancelSpeech()
     if (speechActive) return
-    const played = play(name, false)
+    const played = play(name)
     if (pronounce) {
       if (played) pendingSpeech = window.setTimeout(pronounce, name === 'correct' ? 250 : 400)
       else pronounce()
     }
   }
 
+  function adjustGain() {
+    if (!activeCue || !activeGain || !context) return
+    const ducking = speechActive ? .22 : 1
+    const level = cues[activeCue].volume * settings.value.volume / 100 * scale * ducking
+    activeGain.gain.setTargetAtTime(level, context.currentTime, .015)
+  }
+
+  function setSpeechActive(value: boolean) {
+    speechActive = value
+    adjustGain()
+  }
+
   function update(value: SoundSettings) {
     settings.value = value
     if (!value.enabled || !value.volume || (activeCue && !value[cues[activeCue].setting])) stopSound()
-    else if (activeCue && activeGain && context) activeGain.gain.setTargetAtTime(cues[activeCue].volume * value.volume / 100, context.currentTime, .01)
+    else adjustGain()
     try { localStorage.setItem(key, JSON.stringify(value)) } catch { /* Storage may be unavailable. */ }
   }
 
@@ -136,5 +146,5 @@ export function useStudySounds() {
     void context?.close().catch(() => {})
   })
 
-  return { settings, update, prime, play, feedback, cancelSpeech, stopSound }
+  return { settings, update, prime, play, feedback, cancelSpeech, stopSound, setSpeechActive }
 }

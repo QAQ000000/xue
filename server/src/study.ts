@@ -27,9 +27,11 @@ const stats = z.object({
   firstCorrect: counter, firstWrong: counter, hints: counter, retryCorrect: counter,
   revealed: counter, skipped: counter, assessed: counter, pending: counter,
 }).passthrough()
+const activeTime = z.object({ scope, id: token, activeMs: counter })
 const session = z.object({
   id: token, source: sources, queue: z.array(question).min(1).max(5000), stats, finished: z.boolean().default(false),
   nextQueue: z.array(question).max(5000).optional(), pendingIds: z.array(z.string().max(7000)).max(5000).optional(),
+  pendingQuestions: z.array(question).max(5000).optional(), activeMs: counter.optional(),
   cursor: counter.optional(), round: counter.optional(), transition: z.boolean().optional(),
   hint: z.boolean().optional(), feedback: event.nullable().optional(), failedTrace: z.number().int().min(0).max(2).optional(),
 }).passthrough()
@@ -85,6 +87,16 @@ export function registerStudy(app: FastifyInstance, store: AppDb, today: () => s
     if (!input.success) return reply.code(400).send({ error: 'invalid_scope' })
     return getSession(request.user!.id, input.data.scope)
   })
+  const saveTime = sqlite.prepare(`UPDATE study_attempt_sessions SET session=json_set(session, '$.activeMs', ?)
+    WHERE user_id=? AND scope=? AND json_extract(session, '$.id')=?
+    AND NOT json_extract(session, '$.finished') AND COALESCE(json_extract(session, '$.activeMs'), 0) < ?`)
+  app.patch('/api/study/session/time', authenticated, async (request, reply) => {
+    const input = activeTime.safeParse(request.body)
+    if (!input.success) return reply.code(400).send({ error: 'invalid_study_time' })
+    const { scope, id, activeMs } = input.data
+    saveTime.run(activeMs, request.user!.id, scope, id, activeMs)
+    return reply.code(204).send()
+  })
   app.put('/api/study/session', { ...authenticated, bodyLimit: 2 * 1024 * 1024 }, async (request, reply) => {
     const input = mutation.safeParse(request.body)
     if (!input.success) return reply.code(400).send({ error: 'invalid_study_mutation' })
@@ -95,7 +107,7 @@ export function registerStudy(app: FastifyInstance, store: AppDb, today: () => s
     if (main !== (change.session.source === 'lesson') || Boolean(change.complete) !== change.session.finished) {
       return reply.code(400).send({ error: 'invalid_study_scope' })
     }
-    const questionRefs = [...change.session.queue, ...change.session.nextQueue ?? [], ...(change.event ? [change.event.question] : [])]
+    const questionRefs = [...change.session.queue, ...change.session.nextQueue ?? [], ...change.session.pendingQuestions ?? [], ...(change.event ? [change.event.question] : [])]
     if (change.session.cursor !== undefined &&
       (change.session.finished ? change.session.cursor !== change.session.queue.length : change.session.cursor >= change.session.queue.length)) {
       return reply.code(400).send({ error: 'invalid_study_cursor' })
@@ -126,6 +138,9 @@ export function registerStudy(app: FastifyInstance, store: AppDb, today: () => s
       if (existing.revision !== change.revision || (replaced && !(change.restart && existing.session.finished)) ||
         (existing.session?.finished && !replaced)) return null
       if (!replaced && existing.session && main && existing.session.queue[0]?.version !== version) return null
+      if (!replaced && existing.session?.activeMs !== undefined) {
+        change.session.activeMs = Math.max(change.session.activeMs ?? 0, existing.session.activeMs)
+      }
       const now = new Date().toISOString()
       const day = today()
       if (change.event) recordEvent(user, change, change.event, now, day)

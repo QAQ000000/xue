@@ -12,6 +12,8 @@ export interface StudyRun {
   supplement?: boolean
   stats: StudyStats
   pendingIds: string[]
+  pendingQuestions?: StudyQuestion[]
+  activeMs?: number
   hint: boolean
   typed: string
   matched: string[]
@@ -100,7 +102,10 @@ export function recordOutcome(run: StudyRun, outcome: StudyOutcome, details: Pic
   if ((run.round || run.failedTrace) && outcome === 'correct') stats.retryCorrect++
   if (outcome === 'revealed' || outcome === 'skipped') {
     stats[outcome]++
-    if (!run.pendingIds.includes(question.id)) run.pendingIds.push(question.id)
+    if (!run.pendingIds.includes(question.id)) {
+      run.pendingIds.push(question.id)
+      ;(run.pendingQuestions ??= []).push(question)
+    }
     stats.pending = run.pendingIds.length
   }
   if (['incorrect', 'hint_correct', 'hint_incorrect', 'trace_failed'].includes(outcome)

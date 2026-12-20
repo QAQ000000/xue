@@ -138,7 +138,7 @@ async function checkMapStates(browser, base) {
 }
 
 async function checkStudySounds(browser, base, phone) {
-  const page = await browser.newPage(phone ?? { viewport: { width: 1366, height: 900 } })
+  const page = await browser.newPage(phone ?? { viewport: { width: 1366, height: 900 }, reducedMotion: 'reduce' })
   page.setDefaultTimeout(4000)
   inspectErrors(page)
   const activate = name => phone ? page.getByRole('button', { name, exact: true }).tap() : page.getByRole('button', { name, exact: true }).click()
@@ -147,6 +147,13 @@ async function checkStudySounds(browser, base, phone) {
     await page.addInitScript(() => {
       window.studySoundEvents = []
       window.studySoundsDecoded = 0
+      window.studyDuckLevels = []
+      window.completionStopped = false
+      const target = AudioParam.prototype.setTargetAtTime
+      AudioParam.prototype.setTargetAtTime = function (value, ...args) {
+        window.studyDuckLevels.push(value)
+        return target.call(this, value, ...args)
+      }
       const decode = OfflineAudioContext.prototype.decodeAudioData
       OfflineAudioContext.prototype.decodeAudioData = async function (data) {
         const buffer = await decode.call(this, data)
@@ -154,9 +161,19 @@ async function checkStudySounds(browser, base, phone) {
         return buffer
       }
       const start = AudioBufferSourceNode.prototype.start
+      const stop = AudioBufferSourceNode.prototype.stop
+      const cueNames = new WeakMap()
+      AudioBufferSourceNode.prototype.stop = function (...args) {
+        if (cueNames.get(this) === 'complete') window.completionStopped = true
+        return stop.apply(this, args)
+      }
       AudioBufferSourceNode.prototype.start = function (...args) {
         start.apply(this, args)
-        const name = { 47: 'click', 250: 'correct', 400: 'incorrect', 2170: 'complete' }[Math.round(this.buffer.duration * 1000)]
+        const name = this.buffer.duration > 2
+          ? (Math.round(this.buffer.duration * 10_000) === 23712 ? 'correct' : 'complete')
+          : (this.buffer.duration < .1 ? 'click' : 'incorrect')
+        if (args[2] !== undefined) throw new Error('Study WAV playback was truncated')
+        cueNames.set(this, name)
         window.studySoundEvents.push({ name, at: performance.now() })
       }
       window.SpeechSynthesisUtterance = class { constructor(text) { this.text = text } }
@@ -190,6 +207,7 @@ async function checkStudySounds(browser, base, phone) {
     let timeline = await events()
     assert.deepEqual(timeline.slice(-2).map(event => event.name), ['correct', 'え'])
     assert.ok(timeline.at(-1).at - timeline.at(-2).at >= 240)
+    assert.ok(await page.evaluate(() => window.studyDuckLevels.some(level => Math.abs(level - .5 * .6 * .22) < .0001)))
     await activate('继续')
     await activate('o')
     await page.waitForFunction(() => window.studySoundEvents.some(event => event.name === 'い'))
@@ -203,9 +221,47 @@ async function checkStudySounds(browser, base, phone) {
     await activate('开始巩固')
     await activate('跳过')
     await activate('跳过')
-    await page.getByRole('heading', { name: /已通关/ }).waitFor()
+    await page.getByRole('heading', { name: '本关完成！' }).waitFor()
+    assert.equal(await page.locator('.study-result').evaluate(node => node.classList.contains('arriving')), Boolean(phone))
     await page.waitForFunction(() => window.studySoundEvents.some(event => event.name === 'complete'))
     assert.deepEqual((await events()).filter(event => event.name !== 'click').map(event => event.name), ['correct', 'え', 'incorrect', 'い', 'incorrect', 'complete'])
+    assert.equal(await page.getByRole('navigation', { name: '主导航' }).count(), 0)
+    assert.equal(await page.getByRole('button', { name: '日和首页' }).count(), 0)
+    assert.equal(await page.getByRole('button', { name: '继续下一关' }).isVisible(), true)
+    await activate('查看详情')
+    const sheet = page.getByRole('dialog', { name: '学习详情' })
+    assert.equal(await sheet.getByText('待巩固 · 2 题').count(), 1)
+    assert.equal(await sheet.getByText('使用提示').count(), 0)
+    assert.equal(await sheet.getByText('い', { exact: true }).count(), 1)
+    assert.equal(await sheet.getByText('あ', { exact: true }).count(), 1)
+    await activate('关闭详情')
+    assert.equal(await page.locator('.study-result').evaluate(node => node.classList.contains('arriving')), false)
+    const metrics = await page.locator('.metric strong').allTextContents()
+    assert.deepEqual(metrics.slice(0, 2), ['3', '33%'])
+    assert.match(metrics[2], /^\d+:\d{2}$/)
+    for (const width of phone ? [390, 320] : [1366]) {
+      await page.setViewportSize({ width, height: phone ? 720 : 900 })
+      const layout = await page.locator('.result-actions').evaluate(dock => ({
+        cards: [...document.querySelectorAll('.metric')].map(card => card.getBoundingClientRect().top),
+        dockBottom: dock.getBoundingClientRect().bottom,
+        fits: document.documentElement.scrollWidth <= innerWidth,
+        height: innerHeight,
+      }))
+      assert.ok(layout.fits && Math.abs(layout.height - layout.dockBottom) <= 1)
+      assert.equal(new Set(layout.cards).size, 1)
+      if (phone && width === 390 && process.env.HIYORI_RESULT_SCREENSHOT) await page.screenshot({ path: process.env.HIYORI_RESULT_SCREENSHOT })
+    }
+    if (phone) {
+      await activate('继续下一关')
+      await page.locator('.lesson-progress[data-lesson-id="h02"]').waitFor()
+      assert.equal(await page.evaluate(() => window.completionStopped), true)
+    } else {
+      await activate('查看详情')
+      await activate('巩固剩余题目')
+      await page.getByRole('heading', { name: '看字选读音' }).waitFor()
+      assert.equal(new URL(page.url()).pathname, '/practice')
+      await activate('首页')
+    }
 
     await page.reload()
     await page.getByRole('button', { name: '再练一次' }).waitFor()
@@ -223,6 +279,60 @@ async function checkStudySounds(browser, base, phone) {
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
     assert.deepEqual(await events(), [])
     console.log(`Chromium ${phone ? 'touch' : 'desktop'} sound sequencing, cancellation and settings passed`)
+  } finally {
+    await page.close()
+  }
+}
+
+async function checkStudyTimer(browser, base) {
+  const page = await browser.newPage({ reducedMotion: 'reduce' })
+  const scope = 'lesson:hiragana:h01'
+  const elapsed = async () => (await (await page.request.get(`${base}/api/study/session?scope=${scope}`)).json()).session.activeMs
+  try {
+    await page.clock.install()
+    await page.addInitScript(() => {
+      window.studyVisibility = 'visible'
+      Object.defineProperty(document, 'visibilityState', { get: () => window.studyVisibility })
+    })
+    const joined = await page.request.post(base + '/api/auth/register', { data: { username: 'study_timer', password, nickname: '用时回归' } })
+    assert.equal(joined.status(), 201, await joined.text())
+    const question = { id: 'h01:read:e:1', stageId: 'hiragana', lessonId: 'h01', version: 0, kind: 'read', knowledgeIds: ['e'], target: 'e', options: ['e', 'o'] }
+    const saved = await page.request.put(base + '/api/study/session', { data: {
+      scope, revision: 0, mutationId: 'time-start', session: { ...newRun([question], 'lesson'), activeMs: 12_000 },
+    } })
+    assert.equal(saved.status(), 200, await saved.text())
+    await page.goto(base)
+    await page.getByRole('button', { name: '继续学习' }).click()
+    await page.getByRole('heading', { name: '看字选读音' }).waitFor()
+    await page.clock.runFor(70_000)
+    await page.evaluate(() => {
+      window.studyVisibility = 'hidden'
+      document.dispatchEvent(new Event('visibilitychange'))
+    })
+    const idle = await elapsed()
+    assert.ok(idle >= 70_000 && idle <= 74_000, `Expected about 72 seconds after idle cutoff, got ${idle}`)
+    await page.clock.runFor(45_000)
+    assert.equal(await elapsed(), idle)
+    await page.evaluate(() => {
+      window.studyVisibility = 'visible'
+      document.dispatchEvent(new Event('visibilitychange'))
+    })
+    await page.clock.runFor(9_000)
+    const checkpoint = page.waitForResponse(response => response.url().endsWith('/api/study/session/time'))
+    await page.getByRole('button', { name: '退出' }).click()
+    assert.equal((await checkpoint).status(), 204)
+    const exited = await elapsed()
+    assert.ok(exited - idle >= 9_000 && exited - idle < 12_000)
+    await page.clock.runFor(20_000)
+    await page.reload()
+    await page.getByRole('button', { name: '继续学习' }).click()
+    await page.getByRole('button', { name: 'e', exact: true }).click()
+    await page.getByRole('button', { name: '完成', exact: true }).click()
+    await page.getByRole('heading', { name: '完美通关！' }).waitFor()
+    const finished = await elapsed()
+    assert.ok(finished >= exited && finished - exited < 4_000)
+    assert.match(await page.locator('.metric.blue strong').innerText(), /^1:2\d$/)
+    console.log('Active time excludes hidden, idle and exited intervals and survives reload')
   } finally {
     await page.close()
   }
@@ -433,6 +543,7 @@ try {
   browser = await chromium.launch({ channel: process.env.HIYORI_CHROME_CHANNEL || 'chrome' })
   await checkStudySounds(browser, base)
   await checkStudySounds(browser, base, devices['Pixel 7'])
+  await checkStudyTimer(browser, base)
   if (process.env.HIYORI_TEST_WEBKIT === '1') await checkWebKitSettings(base)
   await checkMapStates(browser, base)
   const desktop = await browser.newContext({ viewport: { width: 1366, height: 900 } })
@@ -535,7 +646,7 @@ try {
   assert.equal((await previousCourse).status(), 200)
   await page.locator('.lesson-progress').getByText(/^2 \/ /).waitFor()
   await continueLesson(page, { exerciseMistakes: true })
-  await page.getByRole('heading', { name: /读出第一个词.*已通关/ }).waitFor()
+  await page.getByRole('heading', { name: /本关完成|闯关成功|完美通关/ }).waitFor()
   await page.getByText(/首次正确率/).waitFor()
   await page.getByRole('button', { name: '返回地图' }).click()
   await page.getByRole('button', { name: /补充学习.*2 项/ }).waitFor()
@@ -545,14 +656,14 @@ try {
   assert.match(await page.locator('.lesson .card').innerText(), /さ · sa/)
   await page.locator(`.board path[d="${importedTrace}"]`).waitFor()
   await continueLesson(page, { lessonId: 'h02' })
-  await page.getByRole('heading', { name: /找到车站的标记.*已通关/ }).waitFor()
+  await page.getByRole('heading', { name: '阶段完成！' }).waitFor()
   await page.waitForFunction(() => window.utterances.includes('えき。'))
   await page.getByRole('button', { name: '返回地图' }).click()
   await page.getByRole('button', { name: /补充学习.*1 项/ }).click()
   await page.getByRole('heading', { name: '读一读这个词' }).waitFor()
   assert.match(await page.locator('.lesson .card').innerText(), /あさ/)
   await page.getByRole('button', { name: '完成', exact: true }).click()
-  await page.getByRole('heading', { name: '补充学习完成' }).waitFor()
+  await page.getByRole('heading', { name: '补学完成！' }).waitFor()
   await page.getByRole('button', { name: '返回地图' }).click()
 
   await phone.setViewportSize({ width: 320, height: 720 })

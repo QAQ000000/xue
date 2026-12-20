@@ -1,6 +1,6 @@
 import { onBeforeUnmount, ref } from 'vue'
 
-export function usePronunciation(beforePlay: (manual: boolean) => void) {
+export function usePronunciation(beforePlay: (manual: boolean) => void, onActivity: (active: boolean) => void) {
   const audioNote = ref('')
   let player: HTMLAudioElement | undefined
   let speech: SpeechSynthesisUtterance | undefined
@@ -13,6 +13,7 @@ export function usePronunciation(beforePlay: (manual: boolean) => void) {
     player = undefined
     speech = undefined
     priority = undefined
+    onActivity(false)
     window.speechSynthesis?.cancel()
     audioNote.value = ''
   }
@@ -23,7 +24,12 @@ export function usePronunciation(beforePlay: (manual: boolean) => void) {
     stopAudio()
     const current = generation
     priority = manual ? 'manual' : 'auto'
-    const ended = () => { if (current === generation) priority = undefined }
+    onActivity(true)
+    const ended = () => {
+      if (current !== generation) return
+      priority = undefined
+      onActivity(false)
+    }
     if (asset) {
       player = new Audio(asset)
       player.onended = ended
@@ -62,8 +68,5 @@ export function usePronunciation(beforePlay: (manual: boolean) => void) {
   }
 
   onBeforeUnmount(stopAudio)
-  return {
-    audioNote, speak, stopAudio,
-    isPlaying: () => !!priority,
-  }
+  return { audioNote, speak, stopAudio }
 }

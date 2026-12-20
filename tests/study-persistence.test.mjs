@@ -51,16 +51,30 @@ test('study migration preserves legacy data and records retries exactly once', a
     assert.equal((await read('/api/study/mistakes')).items[0].errors,1)
     assert.equal((await read('/api/study/mistakes',secondary)).total,0)
     revision = first.json().revision
+    const timer = (activeMs, id = snapshot.id, cookies = headers) => app.inject({
+      method: 'PATCH', url: '/api/study/session/time', headers: cookies, payload: { scope, id, activeMs },
+    })
+    assert.equal((await timer(18_000)).statusCode, 204)
+    assert.equal((await timer(14_000)).statusCode, 204)
+    assert.equal((await timer(140_000, 'previous-run')).statusCode, 204)
+    assert.equal((await timer(140_000, snapshot.id, secondary)).statusCode, 204)
+    assert.equal((await timer(-1)).statusCode, 400)
+    const timed = await read('/api/study/session?scope=' + scope)
+    assert.equal(timed.session.activeMs, 18_000)
+    assert.equal(timed.revision, revision)
 
     const correct = (round, instanceId) => ({ question, outcome:'correct', round, instanceId,answer:'e',expected:'e' })
-    const second = await save({scope,revision,mutationId:'retry',session:{...snapshot,round:1},event:correct(1,'retried')})
+    const second = await save({scope,revision,mutationId:'retry',session:{...snapshot,round:1,activeMs:15_000},event:correct(1,'retried')})
     assert.equal(second.statusCode,200)
+    assert.equal(second.json().session.activeMs, 18_000)
     assert.equal((await read('/api/study/session?scope='+scope)).session.round,1)
     const consolidated = (await read('/api/study/mistakes?status=consolidating')).items[0]
     assert.equal(consolidated.streak,0)
     const completed = await save({scope, revision:second.json().revision, mutationId:'complete', complete:true,
       session:{...snapshot,finished:true,stats:{...snapshot.stats,firstWrong:1,retryCorrect:1}}})
     assert.equal(completed.statusCode,200,completed.body)
+    assert.equal((await timer(50_000)).statusCode, 204)
+    assert.equal((await read('/api/study/session?scope=' + scope)).session.activeMs, 18_000)
     const progress = await read('/api/progress')
     assert.equal(progress.lessons[0].completed,true)
     assert.equal(progress.lessons[0].independentCorrect,0)
