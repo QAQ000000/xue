@@ -469,6 +469,115 @@ async function checkLegacyRound(browser, base) {
   }
 }
 
+async function checkPairing(browser, base, mode) {
+  const mobile = mode === 'retry'
+  const page = await browser.newPage(mobile ? devices['Pixel 7'] : { viewport: { width: 1366, height: 900 } })
+  page.setDefaultTimeout(6000)
+  inspectErrors(page)
+  const press = locator => mobile ? locator.tap() : locator.click()
+  const keys = ['a', 'i', 'u', 'e', 'o']
+  const glyphs = { a: 'あ', i: 'い', u: 'う', e: 'え', o: 'お' }
+  const pair = { id: 'h01:pair:browser', stageId: 'hiragana', lessonId: 'h01', version: 0,
+    kind: 'pair', keys, options: ['o', 'e', 'i', 'a', 'u'], knowledgeIds: keys }
+  const next = { ...pair, id: 'h01:read:o:1', kind: 'read', keys: undefined, target: 'o', knowledgeIds: ['o'], options: ['o', 'a'] }
+  const kana = key => page.getByRole('group', { name: '假名' }).getByRole('button', { name: glyphs[key], exact: true })
+  const roman = key => page.getByRole('group', { name: '罗马字' }).getByRole('button', { name: key, exact: true })
+  async function match(key, option = key) {
+    await press(kana(key))
+    await press(roman(option))
+    if (key === option) {
+      await page.waitForFunction(glyph => [...document.querySelectorAll('.pair-row .right')].some(button => button.textContent.trim() === glyph), glyphs[key])
+    } else {
+      await page.getByText('配对错误', { exact: true }).waitFor()
+      assert.equal(await page.locator('.pair-wrong').count(), 2)
+      assert.equal(await page.getByRole('button', { name: '继续', exact: true }).count(), 0)
+      assert.ok(await roman(option).isDisabled())
+      assert.match(await kana(key).evaluate(button => getComputedStyle(button).animationName), /pair-shake/)
+    }
+  }
+  try {
+    await page.addInitScript(() => {
+      window.pairSoundChecks = { loaded: 0, cues: [] }
+      const decode = OfflineAudioContext.prototype.decodeAudioData
+      OfflineAudioContext.prototype.decodeAudioData = async function (...args) {
+        const buffer = await decode.apply(this, args)
+        window.pairSoundChecks.loaded++
+        return buffer
+      }
+      const start = AudioBufferSourceNode.prototype.start
+      AudioBufferSourceNode.prototype.start = function (...args) {
+        window.pairSoundChecks.cues.push(Math.round(this.buffer.duration * 1000))
+        return start.apply(this, args)
+      }
+    })
+    const registration = await page.request.post(base + '/api/auth/register', { data: {
+      username: 'pair_' + mode, password, nickname: '配对测试',
+    } })
+    assert.equal(registration.status(), 201, await registration.text())
+    const saved = await page.request.put(base + '/api/study/session', { data: {
+      scope: 'lesson:hiragana:h01', revision: 0, mutationId: 'pair-start', session: newRun([pair, next], 'lesson'),
+    } })
+    assert.equal(saved.status(), 200, await saved.text())
+    await page.goto(base)
+    await page.waitForFunction(() => window.pairSoundChecks.loaded === 4)
+    await press(page.getByRole('button', { name: '继续学习' }))
+    await kana('a').waitFor()
+    for (const key of ['a', 'i', 'e']) await match(key)
+    if (mobile) {
+      const readOrder = () => page.getByRole('group', { name: '罗马字' }).getByRole('button').allTextContents()
+      const order = await readOrder()
+      const savedError = page.waitForResponse(response => response.url().endsWith('/api/study/session') && response.request().method() === 'PUT')
+      await match('u', 'o')
+      const original = await savedError
+      assert.equal(original.status(), 200, await original.text())
+      const duplicate = await page.request.put(original.url(), { data: original.request().postDataJSON() })
+      assert.equal(duplicate.status(), 200, await duplicate.text())
+      await page.reload()
+      await page.waitForFunction(() => window.pairSoundChecks.loaded === 4)
+      await press(page.getByRole('button', { name: '继续学习' }))
+      await kana('a').waitFor()
+      assert.deepEqual(await readOrder(), order)
+      assert.equal(await page.locator('.pair-row .right').count(), 6)
+      await match('u', 'o')
+      await match('o')
+      await match('u')
+      assert.deepEqual((await page.evaluate(() => window.pairSoundChecks.cues)).filter(cue => cue !== 120), [410, 480, 480])
+    } else if (mode === 'skip' || mode === 'reveal') {
+      await press(page.getByRole('button', { name: mode === 'skip' ? '跳过' : '查看答案', exact: true }))
+      if (mode === 'reveal') {
+        await page.getByText('正确配对 う · u，お · o').waitFor()
+        assert.equal(await page.locator('.pair-row .right').count(), 6)
+      }
+    } else {
+      await match('u')
+      await match('o')
+      assert.equal((await page.evaluate(() => window.pairSoundChecks.cues)).filter(cue => cue === 480).length, 5)
+    }
+    if (mode !== 'skip') await press(page.getByRole('button', { name: '继续', exact: true }))
+    await page.getByRole('heading', { name: '看字选读音' }).waitFor()
+    const session = await savedRun(page, false, 'h01')
+    const expected = { retry: [4, 1, 1], perfect: [5, 0, 0], skip: [3, 0, 0], reveal: [3, 0, 0] }[mode]
+    assert.deepEqual(session.stats.pairs, { total: 5, firstCorrect: expected[0], firstWrong: expected[1], retryCorrect: expected[2] })
+    assert.equal(session.stats.assessed, 1)
+    assert.equal(session.queue.length, 2)
+    assert.deepEqual(session.reappearanceCandidates, [])
+    const { items } = await (await page.request.get(base + '/api/study/mistakes')).json()
+    if (mobile) {
+      assert.deepEqual(items.map(item => [item.question.target, item.lastAnswer, item.expected, item.errors, item.streak]), [['u', 'o', 'u', 2, 0]])
+    } else if (mode === 'skip' || mode === 'reveal') {
+      assert.deepEqual(items.map(item => item.question.target).sort(), ['o', 'u'])
+      assert.ok(items.every(item => item.errors === 0 && (mode === 'skip' ? item.skips : item.reveals) === 1))
+    } else assert.deepEqual(items, [])
+    await press(page.getByRole('button', { name: 'o', exact: true }))
+    await press(page.getByRole('button', { name: '完成', exact: true }))
+    await press(page.getByRole('button', { name: '查看详情' }))
+    const score = Math.round(expected[0] * 20)
+    await page.getByText(`${score}%（${expected[0]} / 5）`, { exact: true }).waitFor()
+  } finally {
+    await page.close()
+  }
+}
+
 async function checkWebKitSettings(base) {
   const browser = await webkit.launch()
   try {
@@ -727,6 +836,7 @@ try {
   await checkStudySounds(browser, base, devices['Pixel 7'])
   await checkStudyTimer(browser, base)
   await checkLegacyRound(browser, base)
+  for (const mode of ['perfect', 'retry', 'skip', 'reveal']) await checkPairing(browser, base, mode)
   if (process.env.HIYORI_TEST_WEBKIT === '1') await checkWebKitSettings(base)
   await checkMapStates(browser, base)
   const desktop = await browser.newContext({ viewport: { width: 1366, height: 900 } })

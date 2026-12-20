@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
 import { stableId } from '../../src/shared/course.js'
+import { pairItem, pairOptions } from '../../src/shared/pairing.js'
 import { knowledgeBeforeLesson, leadingReviews, matchesReview, validWarmupQuestion } from '../../src/shared/review.js'
 import { requireUser } from './auth.js'
 import { getCourse } from './course.js'
@@ -29,6 +30,7 @@ const stats = z.object({
   firstCorrect: counter, firstWrong: counter, hints: counter, retryCorrect: counter,
   revealed: counter, skipped: counter, assessed: counter, pending: counter,
   reappearanceCorrect: counter.optional(), legacyAssisted: counter.optional(),
+  pairs: z.object({ total: counter, firstCorrect: counter, firstWrong: counter, retryCorrect: counter }).optional(),
 }).passthrough()
 const activeTime = z.object({ scope, id: token, activeMs: counter })
 const session = z.object({
@@ -40,9 +42,14 @@ const session = z.object({
   format: z.literal(2).optional(),
   total: counter.optional(), exercisesCompleted: counter.optional(),
   reappearanceLimit: counter.optional(), reappearances: counter.optional(),
+  matched: z.array(stableId).max(100).optional(),
+  pairErrors: z.record(stableId, counter).optional(),
   reappearanceCandidates: z.array(z.object({ question, after: counter })).max(5000).optional(),
 }).passthrough()
-const mutation = z.object({ scope, revision: counter, mutationId: token, session, event: event.optional(), complete: z.boolean().optional(), restart: z.boolean().optional() })
+const mutation = z.object({
+  scope, revision: counter, mutationId: token, session, event: event.optional(),
+  pairEvents: z.array(event).min(1).max(100).optional(), complete: z.boolean().optional(), restart: z.boolean().optional(),
+}).refine(change => !(change.event && change.pairEvents))
 const status = z.enum(['pending', 'consolidating', 'mastered'])
 type Outcome = z.infer<typeof outcomes>
 
@@ -119,7 +126,8 @@ export function registerStudy(app: FastifyInstance, store: AppDb, today: () => s
     }
     const questionRefs = [...change.session.queue, ...change.session.nextQueue ?? [], ...change.session.pendingQuestions ?? [],
       ...change.session.reappearanceCandidates?.map(item => item.question) ?? [],
-      ...(change.session.feedback ? [change.session.feedback.question] : []), ...(change.event ? [change.event.question] : [])]
+      ...(change.session.feedback ? [change.session.feedback.question] : []), ...(change.event ? [change.event.question] : []),
+      ...change.pairEvents?.map(entry => entry.question) ?? []]
     if (change.session.cursor !== undefined &&
       (change.session.finished ? change.session.cursor !== change.session.queue.length : change.session.cursor >= change.session.queue.length)) {
       return reply.code(400).send({ error: 'invalid_study_cursor' })
@@ -176,13 +184,16 @@ export function registerStudy(app: FastifyInstance, store: AppDb, today: () => s
       if (!replaced && existing.session?.activeMs !== undefined) {
         change.session.activeMs = Math.max(change.session.activeMs ?? 0, existing.session.activeMs)
       }
+      if (change.pairEvents && (replaced || !validPairEvents(existing.session, change.pairEvents, courses))) return 'invalid_pair_event' as const
       const now = new Date().toISOString()
       const day = today()
       if (change.event) recordEvent(user, change, change.event, now, day)
+      for (const entry of change.pairEvents ?? []) recordEvent(user, change, entry, now, day)
       if (change.complete && main) {
         const { firstCorrect, legacyAssisted = 0 } = change.session.stats
         const { assisted } = sqlite.prepare(`SELECT count(*) AS assisted FROM study_attempt_events
-          WHERE user_id=? AND attempt_id=? AND source='lesson' AND round=0 AND outcome='hint_correct'`).get(user, change.session.id) as { assisted: number }
+          WHERE user_id=? AND attempt_id=? AND source='lesson' AND round=0 AND outcome='hint_correct'
+          AND (kind!='pair' OR json_extract(question,'$.target') IS NULL)`).get(user, change.session.id) as { assisted: number }
         sqlite.prepare(`INSERT INTO lesson_progress (user_id,stage_id,lesson_id,completed,current_activity,independent_correct,assisted_correct,version,session,updated_at)
           VALUES (?,?,?,1,0,?,?,?,NULL,?) ON CONFLICT(user_id,stage_id,lesson_id) DO UPDATE SET completed=1,session=NULL,
           independent_correct=max(independent_correct,excluded.independent_correct), assisted_correct=max(assisted_correct,excluded.assisted_correct),
@@ -196,6 +207,7 @@ export function registerStudy(app: FastifyInstance, store: AppDb, today: () => s
       return { revision, session: change.session }
     }).immediate()
     if (!result) return reply.code(409).send({ error: 'study_conflict', ...getSession(user, change.scope) })
+    if (result === 'invalid_pair_event') return reply.code(400).send({ error: result })
     return result
   })
 
@@ -297,5 +309,42 @@ export function registerStudy(app: FastifyInstance, store: AppDb, today: () => s
     sqlite.prepare('INSERT INTO study_preferences VALUES (?,?) ON CONFLICT(user_id) DO UPDATE SET auto_pronounce=excluded.auto_pronounce')
       .run(request.user!.id, Number(preference.data.autoPronounce))
     return preference.data
+  })
+}
+
+function validPairEvents(
+  saved: z.infer<typeof session> | null,
+  entries: z.infer<typeof event>[],
+  courses: Map<string, ReturnType<typeof getCourse>>,
+) {
+  const cursor = saved?.cursor ?? 0
+  const parent = saved?.queue[cursor]
+  if (saved?.feedback || parent?.kind !== 'pair' || !parent.keys) return false
+  const course = courses.get(parent.stageId + '/' + parent.version)
+  if (!course) return false
+  const remaining = parent.keys.filter(key => !saved?.matched?.includes(key))
+  const targets = new Set(entries.map(entry => entry.question.target))
+  const abandon = ['revealed', 'skipped'].includes(entries[0].outcome)
+  if (targets.size !== entries.length || (abandon ? remaining.length !== entries.length : entries.length !== 1)) return false
+  const round = Number(parent.placement === 'reappearance')
+  return entries.every(entry => {
+    const target = entry.question.target
+    if (!target || !remaining.includes(target)) return false
+    const item = pairItem(parent, target)
+    const errors = saved?.pairErrors?.[target] ?? 0
+    if (entry.question.id !== item.id || entry.question.kind !== 'pair' || entry.question.stageId !== item.stageId ||
+      entry.question.lessonId !== item.lessonId || entry.question.version !== item.version || entry.question.placement !== item.placement ||
+      entry.question.knowledgeIds.length !== 1 || entry.question.knowledgeIds[0] !== target ||
+      entry.question.keys?.join() !== item.keys?.join() || entry.question.options?.join() !== item.options?.join() ||
+      entry.round !== round || Boolean(entry.immediateRetry) !== (errors > 0) ||
+      entry.instanceId !== [round, cursor, 'pair', parent.keys!.indexOf(target), errors].join('-') ||
+      entry.expected !== course.kana[target]?.[1]) return false
+    if (abandon) return entry.outcome === entries[0].outcome && entry.answer === undefined
+    const options = pairOptions(parent).filter(key => !saved?.matched?.includes(key))
+    if (entry.outcome === 'correct' || entry.outcome === 'hint_correct') {
+      return entry.answer === entry.expected && entry.outcome === (saved?.hint ? 'hint_correct' : 'correct')
+    }
+    return entry.outcome === (saved?.hint ? 'hint_incorrect' : 'incorrect') &&
+      options.some(key => key !== target && course.kana[key]?.[1] === entry.answer)
   })
 }

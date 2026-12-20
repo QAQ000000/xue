@@ -118,7 +118,7 @@ function displayKey(key: string) {
 }
 function displayAnswer(answer: string) {
   const item = detail.value?.question
-  if (item?.kind === 'input') return answer
+  if (item?.kind === 'input' || (item?.kind === 'pair' && item.target)) return answer
   return answer.split('→').map(displayKey).join(' → ')
 }
 function startBatch() {

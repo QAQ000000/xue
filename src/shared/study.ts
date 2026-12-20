@@ -39,6 +39,13 @@ export interface StudyStats {
   skipped: number
   assessed: number
   pending: number
+  pairs?: PairStats
+}
+export interface PairStats {
+  total: number
+  firstCorrect: number
+  firstWrong: number
+  retryCorrect: number
 }
 export type MistakeStatus = 'pending' | 'consolidating' | 'mastered'
 export interface StudyMistake {

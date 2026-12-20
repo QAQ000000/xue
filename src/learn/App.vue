@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, inject, nextTick, onMounted, ref, watch } from 'vue'
+import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { routerKey } from 'vue-router'
 import Icon from './Icon.vue'
 import LearnArt from './LearnArt.vue'
@@ -11,8 +11,9 @@ import { isCorrectChoice } from '../shared/judging'
 import { hasStandalonePronunciation } from '../shared/pronunciation'
 import { handwritingGrade, HANDWRITING_PASS } from '../shared/handwriting'
 import type { StudyEvent, StudyOutcome, StudyQuestion, StudySource } from '../shared/study'
+import { pairOptions } from '../shared/pairing'
 import { expectedAnswer, restoreLegacy, studyQuestions } from './study-questions'
-import { isLastQuestion as lastQuestion, mutationToken, newRun, nextQuestion, progress as runProgress, recordOutcome,
+import { abandonPairs, isLastQuestion as lastQuestion, mutationToken, newRun, nextQuestion, progress as runProgress, recordOutcome, recordPair,
   restoreStudyRun, shuffleQuestion, type SavedStudyRun, type StudyRun } from './study-run'
 import { addLessonWarmup } from './lesson-queue'
 import PracticePage from './PracticePage.vue'
@@ -66,6 +67,8 @@ const { audioNote, speak, stopAudio } = usePronunciation(manual => {
 }, sounds.setSpeechActive)
 const traceBoard = ref<InstanceType<typeof StrokeBoard>>()
 const written = ref(false)
+const wrongPair = ref<{ glyph: string; option: string }>()
+let pairReset: number | undefined
 const guestPronunciationKey = 'hiyori:auto-pronounce'
 function guestPronunciation() {
   try { return localStorage.getItem(guestPronunciationKey) !== 'off' } catch { return true }
@@ -90,6 +93,9 @@ const known = computed(() => progress.value.knowledgeByStage[stageId.value] ?? [
 const question = computed(() => run.value && !run.value.finished ? run.value.queue[run.value.cursor] : undefined)
 const activeCourse = computed(() => question.value ? courseVersions.value[versionKey(question.value)] : course.value)
 const current = computed(() => question.value && stepFromStudy(question.value))
+const remainingPairAnswers = computed(() => current.value?.kind === 'pair'
+  ? current.value.keys.filter(key => !run.value?.matched.includes(key)).map(key => glyph(key) + ' · ' + reading(key)).join('，')
+  : '')
 const feedback = computed(() => run.value?.feedback)
 const quiz = computed(() => current.value && isQuiz(current.value) ? current.value : undefined)
 const card = computed(() => current.value?.kind === 'trace' ? activeCourse.value?.kana[current.value.key] : undefined)
@@ -140,12 +146,13 @@ const feedbackLabel = computed(() => {
   const entry = feedback.value
   if (!entry) return ''
   if (entry.score !== undefined) return entry.score + ' 分 · ' + handwritingGrade(entry.score)
+  if (entry.question.kind === 'pair' && entry.outcome === 'correct') return '配对完成'
   return { correct: '答对了！', incorrect: '答错了', hint_correct: '借助提示答对', hint_incorrect: '借助提示后仍答错',
     revealed: '已查看答案', skipped: '已跳过', introduced: '', hint: '', trace_failed: '未通过' }[entry.outcome]
 })
 const answerLabel = computed(() => {
   const answer = feedback.value?.answer ?? ''
-  if (current.value?.kind === 'pair') {
+  if (current.value?.kind === 'pair' && answer.includes('→')) {
     const [card, option] = answer.split('→')
     return glyph(card) + ' → ' + reading(option)
   }
@@ -277,12 +284,12 @@ function readStudy(scope: string) {
   return api<SavedStudy>(studyUrl + '?scope=' + encodeURIComponent(scope))
 }
 
-async function persist(next: StudyRun, event?: StudyEvent, restart = false, celebrate = false) {
+async function persist(next: StudyRun, event?: StudyEvent | StudyEvent[], restart = false, celebrate = false) {
   const scope = studyScope.value
   next.activeMs = studyTime.read(next.id) ?? next.activeMs
   const payload = {
     scope, revision: studyRevision.value, mutationId: mutationToken(),
-    session: next, event, complete: next.finished, restart,
+    session: next, ...(Array.isArray(event) ? { pairEvents: event } : { event }), complete: next.finished, restart,
   }
   let saved: SavedStudy
   try {
@@ -399,6 +406,7 @@ watch(traceAsset, asset => { void loadTrace(asset) })
 watch(lookupAsset, asset => { void loadTrace(asset) })
 
 function showTab(page: Tab) {
+  clearWrongPair()
   sounds.cancelSpeech()
   if (result.value) sounds.stopSound()
   stopAudio()
@@ -535,22 +543,24 @@ async function logout() {
 function copyRun() { return JSON.parse(JSON.stringify(run.value)) as StudyRun }
 
 async function saveOutcome(outcome: StudyOutcome, details: Pick<StudyEvent, 'answer' | 'score'> = {}, advanceNow = false) {
-  if (busy.value || !run.value || !question.value || run.value.feedback) return
+  if (busy.value || wrongPair.value || !run.value || !question.value || run.value.feedback) return
   if (advanceNow || outcome === 'revealed') sounds.cancelSpeech()
   await perform(async () => {
     const next = copyRun()
-    const event = recordOutcome(next, outcome, { ...details, expected: expected.value.slice(0, 512) || undefined })
+    const events = question.value?.kind === 'pair' && (outcome === 'skipped' || outcome === 'revealed')
+      ? abandonPairs(next, outcome, reading)
+      : recordOutcome(next, outcome, { ...details, expected: expected.value.slice(0, 512) || undefined })
     if (advanceNow) nextQuestion(next)
-    await persist(next, event, false, next.finished)
+    await persist(next, events, false, next.finished)
     const incorrectCuePlayed = (outcome === 'revealed' || outcome === 'skipped') && sounds.play('incorrect')
     if (outcome === 'correct' || outcome === 'hint_correct' || outcome === 'incorrect' || outcome === 'hint_incorrect' || outcome === 'trace_failed') {
       const answerAudio = quiz.value && (autoPronounce.value || quiz.value.kind === 'listen') ? () => playFeedback(false) : undefined
       sounds.feedback(outcome === 'correct' || outcome === 'hint_correct' ? 'correct' : 'incorrect', answerAudio)
     }
     if (!studiedToday.value) user.value = await api<User>('/api/me')
-    if (event.question.placement !== 'warmup' && (outcome === 'introduced' || (event.question.kind === 'trace' && ['correct','skipped','revealed'].includes(outcome)))) {
-      const stage = event.question.stageId
-      progress.value.knowledgeByStage[stage] = [...new Set([...(progress.value.knowledgeByStage[stage] ?? []), ...event.question.knowledgeIds])]
+    if (!Array.isArray(events) && events.question.placement !== 'warmup' && (outcome === 'introduced' || (events.question.kind === 'trace' && ['correct','skipped','revealed'].includes(outcome)))) {
+      const stage = events.question.stageId
+      progress.value.knowledgeByStage[stage] = [...new Set([...(progress.value.knowledgeByStage[stage] ?? []), ...events.question.knowledgeIds])]
     }
     if (next.finished) await afterFinish(incorrectCuePlayed)
     if (advanceNow) window.scrollTo(0, 0)
@@ -576,23 +586,33 @@ async function checkTrace() {
   if (saved && !feedback.value) traceBoard.value?.reset()
 }
 
+function clearWrongPair() {
+  window.clearTimeout(pairReset)
+  wrongPair.value = undefined
+}
+
+function selectPair(key: string) {
+  if (!run.value || busy.value || wrongPair.value || feedback.value || run.value.matched.includes(key)) return
+  run.value.pairChoice = key
+  speakKana(key)
+}
+
 async function match(key: string) {
-  if (!run.value || busy.value || feedback.value || !run.value.pairChoice || run.value.matched.includes(key)) return
-  const choice = run.value.pairChoice
+  if (!run.value || busy.value || wrongPair.value) return
+  const next = copyRun()
+  const choice = next.pairChoice
+  const event = recordPair(next, key, reading)
+  if (!event) return
+  run.value.pairChoice = ''
+  stopAudio()
+  sounds.play(choice === key ? 'correct' : 'incorrect', choice === key)
   if (choice !== key) {
-    await saveOutcome(run.value.hint ? 'hint_incorrect' : 'incorrect', { answer: choice + '→' + key })
-    return
-  }
-  if (current.value?.kind === 'pair' && run.value.matched.length + 1 === current.value.keys.length) {
-    await saveOutcome(run.value.hint ? 'hint_correct' : 'correct')
-    return
+    wrongPair.value = { glyph: choice, option: key }
+    pairReset = window.setTimeout(clearWrongPair, 500)
   }
   await perform(async () => {
-    const next = copyRun()
-    next.matched.push(key)
-    next.pairChoice = ''
-    await persist(next)
-    sounds.play('correct', true)
+    await persist(next, [event])
+    if (!studiedToday.value) user.value = await api<User>('/api/me')
   })
 }
 
@@ -664,6 +684,7 @@ watch([lessonMap, () => course.value?.lessons], ([element], _, onCleanup) => {
 }, { flush: 'post' })
 
 watch(() => question.value && run.value ? [run.value.id, run.value.cursor].join(':') : '', key => {
+  clearWrongPair()
   stopAudio()
   sounds.cancelSpeech()
   written.value = false
@@ -674,6 +695,7 @@ onMounted(() => {
   void load()
   void loadProfile().catch(cause => { error.value = describeError(cause) })
 })
+onBeforeUnmount(clearWrongPair)
 </script>
 
 <style scoped>
@@ -685,6 +707,15 @@ onMounted(() => {
   font-weight: 400;
 }
 .study-feedback.needs-review { background: #fff0d9; color: #804619; }
+.pair-row { margin-block: 12px; }
+.pair-row .option { min-height: 44px; min-width: 44px; padding-inline: 12px; }
+.pair-row .option.selected { background: var(--mint); border-color: var(--teal); }
+.pair-row .option.pair-wrong { background: #fce3df; color: #9e352b; border-color: #db776c; animation: pair-shake 300ms ease-in-out; }
+@keyframes pair-shake {
+  25%, 75% { transform: translateX(-3px); }
+  50% { transform: translateX(3px); }
+}
+@media (prefers-reduced-motion: reduce) { .pair-row .option.pair-wrong { animation: none; } }
 .option.excluded {
   flex-direction: column;
   gap: 2px;
@@ -774,9 +805,19 @@ onMounted(() => {
             <template v-else-if="current.kind === 'pair'">
               <h1>把假名和读音配成对</h1>
               <p class="muted">先选假名，再点对应的读音。</p>
-              <div class="center"><button v-for="key in current.keys" :key="key" class="option" :class="{ right: run.pairChoice === key || run.matched.includes(key) }" type="button" lang="ja" :disabled="busy || !!feedback || run.matched.includes(key)" @click="run.pairChoice = key; speakKana(key)">{{ glyph(key) }}</button></div>
-              <div class="center"><button v-for="key in question?.options ?? [...current.keys].reverse()" :key="key" class="option" :class="{ right: run.matched.includes(key) }" :disabled="busy || !!feedback || !run.pairChoice || run.matched.includes(key)" type="button" @click="match(key)">{{ reading(key) }}</button></div>
-              <p v-if="!feedback" class="muted">还剩 {{ current.keys.length - run.matched.length }} 对</p>
+              <div class="center pair-row" role="group" aria-label="假名">
+                <button v-for="key in current.keys" :key="key" class="option" type="button" lang="ja"
+                  :class="{ right: run.matched.includes(key), selected: !wrongPair && run.pairChoice === key, 'pair-wrong': wrongPair?.glyph === key }"
+                  :aria-pressed="run.pairChoice === key" :disabled="busy || !!wrongPair || !!feedback || run.matched.includes(key)"
+                  @click="selectPair(key)">{{ glyph(key) }}</button>
+              </div>
+              <div v-if="question" class="center pair-row" role="group" aria-label="罗马字">
+                <button v-for="key in pairOptions(question)" :key="key" class="option" type="button"
+                  :class="{ right: run.matched.includes(key), 'pair-wrong': wrongPair?.option === key }"
+                  :disabled="busy || !!wrongPair || !!feedback || !run.pairChoice || run.matched.includes(key)"
+                  @click="match(key)">{{ reading(key) }}</button>
+              </div>
+              <p v-if="!feedback" class="muted" role="status">{{ wrongPair ? '配对错误' : `还剩 ${current.keys.length - run.matched.length} 对` }}</p>
             </template>
             <template v-else-if="quiz">
               <h1>{{ quiz.kind === 'listen' ? '听音选字' : quiz.kind === 'read' ? '看字选读音' : quiz.prompt }}</h1>
@@ -799,12 +840,13 @@ onMounted(() => {
             <div v-if="feedback" class="notice study-feedback" :class="{ 'needs-review': feedback.outcome !== 'correct' }" role="status">
               <strong>{{ feedbackLabel }}</strong>
               <span v-if="feedback.answer && ['incorrect', 'hint_incorrect'].includes(feedback.outcome)">你的答案 {{ answerLabel }}</span>
+              <span v-if="current.kind === 'pair' && feedback.outcome === 'revealed'">正确配对 {{ remainingPairAnswers }}</span>
               <span v-if="feedback.expected && feedback.question.kind !== 'trace' && ['incorrect', 'hint_incorrect', 'revealed'].includes(feedback.outcome)">正确答案 {{ feedback.expected }}</span>
               <button v-if="quiz" class="soft" type="button" @click="playFeedback()"><Icon name="sound"/> 播放答案</button>
             </div>
             <div v-if="!feedback && !teaching" class="study-tools">
-              <button v-if="current.kind !== 'trace'" class="hint" type="button" :disabled="busy" @click="saveOutcome('revealed')">查看答案</button>
-              <button class="hint" type="button" :disabled="busy" @click="saveOutcome('skipped', {}, true)">跳过</button>
+              <button v-if="current.kind !== 'trace'" class="hint" type="button" :disabled="busy || !!wrongPair" @click="saveOutcome('revealed')">查看答案</button>
+              <button class="hint" type="button" :disabled="busy || !!wrongPair" @click="saveOutcome('skipped', {}, true)">跳过</button>
             </div>
             <div class="action">
               <button v-if="feedback || teaching" class="primary" type="button" :disabled="busy" :data-study-click="isLastQuestion ? undefined : ''" @click="advance">{{ isLastQuestion ? '完成' : '继续' }}</button>

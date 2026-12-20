@@ -78,6 +78,20 @@ test('an observed pairing mistake can become a contrast in a previously assessed
   assert.deepEqual(new Set(output.find(item => item.kind === 'listen').options), new Set(['nu', 'me']))
 })
 
+test('an individual pairing error selects just that target and records its actual reading as a confusion', () => {
+  const pairing = { ...base, id: 'pair:item:nu', kind: 'pair', target: 'nu', keys: ['nu'],
+    options: ['nu', 'me'], knowledgeIds: ['nu'] }
+  const output = selectWeakness([
+    observation(pairing, 'incorrect', today, 0, 'me'),
+    { ...observation(pairing, 'correct', today, 0, 'nu'), immediateRetry: true },
+    observation(question('listen', 'nu'), 'correct'),
+  ], context())
+  const review = output.find(item => item.kind === 'pair')
+  assert.deepEqual(review, { ...pairing, options: ['me', 'nu'] })
+  assert.deepEqual(new Set(output.find(item => item.kind === 'listen').options), new Set(['nu', 'me']))
+  assert.deepEqual(selectWeakness([observation(pairing, 'incorrect', today, 0, 'me')], context(['nu'])), [])
+})
+
 const teaching = (id, items) => ({ id, activities: [{ type: 'teachTrace', items }] })
 const warmupCourse = {
   ...course, version: 1,

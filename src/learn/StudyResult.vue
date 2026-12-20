@@ -26,6 +26,8 @@ const detailRows = computed(() => [
   ['首次错误', stats.value.firstWrong], ['使用提示', stats.value.hints],
   ['关内重现答对', stats.value.reappearanceCorrect],
   ['查看答案', stats.value.revealed], ['主动跳过', stats.value.skipped],
+  ['首次配对正确率', stats.value.pairs?.total ? `${Math.round(stats.value.pairs.firstCorrect * 100 / stats.value.pairs.total)}%（${stats.value.pairs.firstCorrect} / ${stats.value.pairs.total}）` : 0],
+  ['首次配对错误', stats.value.pairs?.firstWrong], ['重试配对正确', stats.value.pairs?.retryCorrect],
 ].filter(([, value]) => value))
 const back = computed(() => props.run.source === 'lesson' ? '返回地图' : '返回练习')
 const heading = ref<HTMLElement>()

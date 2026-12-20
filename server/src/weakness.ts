@@ -75,8 +75,12 @@ export function selectWeakness(evidence: readonly WeaknessEvidence[], context: C
     if (current) current.push(item)
     else groups.set(group, [item])
     if (kind === 'pair' && item.answer && ['incorrect', 'hint_incorrect'].includes(item.outcome)) {
-      const [glyph, wrong] = item.answer.split('→')
-      if (glyph !== wrong && item.question.keys?.includes(glyph) && item.question.keys.includes(wrong)) {
+      const [legacyGlyph, legacyWrong] = item.answer.split('→')
+      const glyph = target ?? legacyGlyph
+      const course = target ? context.course(item.question) : undefined
+      const wrong = target ? item.question.options?.find(key => key !== target && course?.kana[key]?.[1] === item.answer) : legacyWrong
+      if (wrong && glyph !== wrong && item.question.keys?.includes(glyph) &&
+        (target ? item.question.options?.includes(wrong) : item.question.keys.includes(wrong))) {
         const key = stageId + '/' + glyph
         const contrasts = pairConfusions.get(key) ?? new Map<string, Set<string>>()
         const days = contrasts.get(wrong) ?? new Set<string>()

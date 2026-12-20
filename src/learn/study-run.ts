@@ -1,4 +1,5 @@
 import type { StudyEvent, StudyOutcome, StudyQuestion, StudySource, StudyStats } from '../shared/study'
+import { pairItem, pairOptions } from '../shared/pairing'
 
 const minGap = 3
 const maxGap = 5
@@ -27,6 +28,7 @@ export interface StudyRun {
   typed: string
   matched: string[]
   pairChoice: string
+  pairErrors?: Record<string, number>
   failedTrace: number
   lastTraceScore?: number
   feedback: StudyEvent | null
@@ -45,7 +47,7 @@ function isOriginalExercise(question: StudyQuestion) {
 }
 
 function clearedAnswer() {
-  return { hint: false, typed: '', matched: [], pairChoice: '', failedTrace: 0, lastTraceScore: undefined, feedback: null }
+  return { hint: false, typed: '', matched: [], pairChoice: '', pairErrors: undefined, failedTrace: 0, lastTraceScore: undefined, feedback: null }
 }
 
 export function newRun(queue: StudyQuestion[], source: StudySource, { supplement, replay = false }: { supplement?: boolean; replay?: boolean } = {}): StudyRun {
@@ -87,7 +89,7 @@ export function restoreStudyRun(saved: SavedStudyRun, replay = false): StudyRun 
   for (const question of nextQueue) {
     markPending(run, question)
     const index = exercises.findIndex(item => item.id === question.id)
-    if (run.reappearanceLimit && index >= 0) {
+    if (run.reappearanceLimit && index >= 0 && question.kind !== 'pair') {
       // Existing sessions track skipped/revealed totals only. Subtract them from the gap conservatively.
       const gap = Math.max(0, exercises.length - index - 1 - nonAnswers)
       run.reappearanceCandidates.push({ question, after: run.exercisesCompleted - gap + minGap })
@@ -113,7 +115,8 @@ export function nextQuestion(run: StudyRun, random = Math.random) {
   if (run.finished || !run.feedback) return
   if (!isLastQuestion(run) && run.feedback.question.placement !== 'reappearance' && run.reappearances < run.reappearanceLimit) {
     // Earlier mistakes have earlier deadlines. Take the first eligible one and keep an original question between appearances.
-    run.reappearanceCandidates = run.reappearanceCandidates.filter(item => run.exercisesCompleted - item.after <= maxGap - minGap)
+    run.reappearanceCandidates = run.reappearanceCandidates.filter(item =>
+      item.question.kind !== 'pair' && run.exercisesCompleted - item.after <= maxGap - minGap)
     const index = run.reappearanceCandidates.findIndex(item => run.exercisesCompleted >= item.after)
     if (index >= 0) {
       const [candidate] = run.reappearanceCandidates.splice(index, 1)
@@ -143,7 +146,7 @@ export function shuffleQuestion(question: StudyQuestion, random = Math.random): 
     return {
       ...question,
       keys: reordered(question.keys, random),
-      options: reordered(question.options ?? [...question.keys].reverse(), random),
+      options: reordered(pairOptions(question), random),
     }
   }
   const options = question.options && reordered(question.options, random)
@@ -209,7 +212,7 @@ export function recordOutcome(run: StudyRun, outcome: StudyOutcome, details: Pic
       markPending(run, question)
       if (abandoned) stats[outcome]++
     }
-    if (!round && !abandoned && (wrong || outcome === 'hint_correct') && run.reappearances < run.reappearanceLimit
+    if (question.kind !== 'pair' && !round && !abandoned && (wrong || outcome === 'hint_correct') && run.reappearances < run.reappearanceLimit
       && !run.reappearanceCandidates.some(item => item.question.id === question.id)
       && !run.queue.some(item => item.placement === 'reappearance' && item.id === question.id)) {
       run.reappearanceCandidates.push({ question, after: run.exercisesCompleted + minGap })
@@ -217,4 +220,84 @@ export function recordOutcome(run: StudyRun, outcome: StudyOutcome, details: Pic
   }
   run.feedback = event
   return event
+}
+
+function pairStats(run: StudyRun) {
+  return run.stats.pairs ??= { total: 0, firstCorrect: 0, firstWrong: 0, retryCorrect: 0 }
+}
+
+function beginPairScoring(run: StudyRun, question: StudyQuestion) {
+  if (run.pairErrors) return
+  run.pairErrors = {}
+  // Older checkpoints saved successful matches without individual scores.
+  if (run.matched.length && !question.placement) {
+    const stats = pairStats(run)
+    stats.total += run.matched.length
+    if (!run.hint) stats.firstCorrect += run.matched.length
+  }
+}
+
+function pairEvent(run: StudyRun, question: StudyQuestion, key: string, outcome: StudyOutcome, expected: string, answer?: string): StudyEvent {
+  const round = Number(question.placement === 'reappearance')
+  const errors = run.pairErrors?.[key] ?? 0
+  return {
+    question: pairItem(question, key), outcome, expected, answer, round,
+    instanceId: [round, run.cursor, 'pair', question.keys!.indexOf(key), errors].join('-'),
+    immediateRetry: errors > 0,
+  }
+}
+
+export function recordPair(run: StudyRun, selected: string, reading: (key: string) => string): StudyEvent | undefined {
+  const question = run.queue[run.cursor]
+  const key = run.pairChoice
+  if (run.finished || run.feedback || question?.kind !== 'pair' || !question.keys?.includes(key) ||
+    !pairOptions(question).includes(selected) || run.matched.includes(key) || run.matched.includes(selected)) return
+
+  beginPairScoring(run, question)
+  const right = key === selected
+  const event = pairEvent(run, question, key, right ? (run.hint ? 'hint_correct' : 'correct') : (run.hint ? 'hint_incorrect' : 'incorrect'),
+    reading(key), reading(selected))
+  run.pairChoice = ''
+  if (question.placement !== 'warmup' && !event.round) {
+    const stats = pairStats(run)
+    if (!event.immediateRetry) {
+      stats.total++
+      if (!right) stats.firstWrong++
+      else if (!run.hint) stats.firstCorrect++
+    } else if (right && !run.hint) stats.retryCorrect++
+  }
+  if (!right) {
+    const errors = run.pairErrors!
+    errors[key] = (errors[key] ?? 0) + 1
+    return event
+  }
+  run.matched.push(key)
+  if (run.matched.length === question.keys.length) {
+    // The activity advances once. The individual matches supply the accuracy evidence.
+    const mistakes = Object.keys(run.pairErrors ?? {}).length > 0
+    recordOutcome(run, run.hint ? 'hint_correct' : 'correct')
+    if (mistakes && !event.round && question.placement !== 'warmup') {
+      if (!run.hint) run.stats.firstCorrect--
+      run.stats.firstWrong++
+    }
+  }
+  return event
+}
+
+export function abandonPairs(run: StudyRun, outcome: 'skipped' | 'revealed', reading: (key: string) => string) {
+  const question = run.queue[run.cursor]
+  beginPairScoring(run, question)
+  const remaining = (question.keys ?? []).filter(key => !run.matched.includes(key))
+  const events = remaining.map(key => pairEvent(run, question, key, outcome, reading(key)))
+  if (question.placement !== 'warmup' && question.placement !== 'reappearance') {
+    pairStats(run).total += events.filter(event => !event.immediateRetry).length
+  }
+  recordOutcome(run, outcome)
+  run.pairChoice = ''
+  if (question.placement !== 'warmup') {
+    clearPending(run, question)
+    for (const event of events) markPending(run, event.question)
+    if (run.pairErrors && Object.keys(run.pairErrors).length && question.placement !== 'reappearance') run.stats.firstWrong++
+  }
+  return events
 }

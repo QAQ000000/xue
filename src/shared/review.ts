@@ -35,8 +35,10 @@ export function validReviewQuestion(question: StudyQuestion, course: Course, kno
   if (cards.some(key => !course.kana[key] || !known.has(key))) return false
   if (question.kind === 'listen' || question.kind === 'read' || question.kind === 'pair') {
     if (!cards.every(key => hasStandalonePronunciation(course.kana[key][0]))) return false
-    const alternatives = question.keys ?? question.options ?? []
+    const alternatives = question.target && question.kind === 'pair' ? question.options ?? [] : question.keys ?? question.options ?? []
     if (alternatives.length < 2 || new Set(alternatives.map(key => course.kana[key][1])).size !== alternatives.length) return false
+    if (question.kind === 'pair' && question.target &&
+      (question.keys?.length !== 1 || question.keys[0] !== question.target || !alternatives.includes(question.target))) return false
     if (question.kind === 'pair' && question.options &&
       (question.options.length !== alternatives.length || !alternatives.every(key => question.options?.includes(key)))) return false
   }
