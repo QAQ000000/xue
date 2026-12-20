@@ -45,6 +45,42 @@ test('weighted weakness favors frequent errors over assisted correct and ignores
   assert.ok(favored > 50 && favored < 70, 'weighted share was ' + favored)
 })
 
+test('activity outcomes give repaired input and handwriting less weight while repeated pair and reappearance errors stay bounded', () => {
+  const firstInput = { ...base, id: 'input:corrected', kind: 'input', key: 'unknown', knowledgeIds: ['word/unknown'] }
+  const firstTrace = trace('me')
+  const pairing = { ...base, id: 'pair:item:nu', kind: 'pair', target: 'nu', keys: ['nu'],
+    options: ['nu', 'me'], knowledgeIds: ['nu'] }
+  const graded = (q, outcome, instanceId, immediateRetry = false, round = 0) => ({
+    ...observation(q, outcome, today, round), attemptId: 'lesson-a', instanceId, immediateRetry,
+  })
+  const light = [
+    graded(firstInput, 'acceptable', '0-1', true), graded(firstInput, 'retry_available', '0-1'),
+    graded(firstTrace, 'correct', '0-2', true), graded(firstTrace, 'retry_available', '0-2'),
+    graded(pairing, 'correct', '0-3-pair-0-2', true),
+    graded(pairing, 'incorrect', '0-3-pair-0-1', true), graded(pairing, 'incorrect', '0-3-pair-0-0'),
+  ]
+  // Give the unchanged wrong and reappearance cases comparable daily observation counts.
+  const repeat = trace('ka')
+  const wrong = trace('ki')
+  const severe = [graded(repeat, 'incorrect', '1-6', false, 1), graded(wrong, 'incorrect', '0-5')]
+  const extraPairErrors = Array.from({ length: 30 }, (_, i) => graded(pairing, 'incorrect', '0-3-pair-0-' + (i + 3), true))
+  const selectedFirst = (samples, rand) => selectWeakness(samples, context([...Object.keys(glyphs), 'word/unknown'], () => rand))[0]?.id
+  const firstChoiceShares = samples => {
+    const counts = new Map()
+    for (let i = 0; i < 500; i++) {
+      const id = selectedFirst(samples, (i + .5) / 500)
+      counts.set(id, (counts.get(id) ?? 0) + 1)
+    }
+    return counts
+  }
+  const lightShares = firstChoiceShares(light.slice(0, 4))
+  assert.ok(lightShares.get(firstTrace.id) > lightShares.get(firstInput.id))
+  const severeShares = firstChoiceShares([...severe, ...light])
+  assert.deepEqual(severeShares, firstChoiceShares([...severe, ...light, ...extraPairErrors]))
+  assert.ok(severeShares.get(repeat.id) > severeShares.get(wrong.id))
+  assert.ok(severeShares.get(wrong.id) > severeShares.get(pairing.id))
+})
+
 test('weakness groups by ability and injects an observed, learned confusion without changing answer ID', () => {
   const original = question('listen', 'nu', ['nu', 'a', 'ka'])
   const misidentified = question('listen', 'nu', ['nu', 'me', 'ki'])

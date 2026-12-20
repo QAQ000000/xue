@@ -2,9 +2,10 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { tsImport } from 'tsx/esm/api'
 
-const { isLastQuestion, newRun, nextQuestion, progress, recordOutcome, restoreStudyRun } =
+const { abandonPairs, assessedItems, isLastQuestion, newRun, nextQuestion, progress, recordOutcome, recordPair, restoreStudyRun } =
   await tsImport('../src/learn/study-run.ts', import.meta.url)
 const { restoreLegacy } = await tsImport('../src/learn/study-questions.ts', import.meta.url)
+const { adaptReappearance } = await tsImport('../src/learn/lesson-queue.ts', import.meta.url)
 
 const question = (id, kind = 'read') => ({
   id, stageId: 'hiragana', lessonId: 'h01', version: 2, kind, knowledgeIds: ['a'],
@@ -324,4 +325,82 @@ test('the oldest lesson remainder completes from its retry tail while preserving
   assert.equal(run.stats.assessed, 1)
   assert.equal(run.stats.firstCorrect, 0)
   assert.deepEqual(run.pendingIds, ['h01:read:a:1'])
+})
+
+test('an input correction preserves its first result and never schedules a reappearance', () => {
+  let run = newRun([question('input', 'input'), ...exercises(5)], 'lesson')
+  run.typed = 'ixe'
+  const soft = recordOutcome(run, 'retry_available', { answer: run.typed, reason: 'extra_character' })
+  assert.equal(run.feedback, null)
+  assert.equal(run.stats.pending, 0)
+  run = restoreStudyRun(copy(run))
+  assert.equal(run.typed, 'ixe')
+  assert.equal(run.inputRetryReason, 'extra_character')
+  const corrected = answer(run, 'acceptable', { answer: 'IE' })
+  assert.equal(corrected.instanceId, soft.instanceId)
+  assert.equal(corrected.immediateRetry, true)
+  assert.equal(run.stats.firstCorrect, 0)
+  assert.equal(run.stats.firstWrong, 1)
+  assert.equal(run.stats.immediateRetryCorrect, 1)
+  assert.equal(run.inputRetried, undefined)
+  assert.deepEqual(run.reappearanceCandidates, [])
+})
+
+test('reappearance persists a unique contrast with the actual learned confusion', () => {
+  const course = { kana: { a: ['あ', 'a'], i: ['い', 'i'], u: ['う', 'u'], same: ['ア', 'a'] } }
+  const known = new Set(['a', 'i'])
+  let run = newRun(exercises(6), 'lesson')
+  answer(run, 'incorrect', { answer: 'i' })
+  run = restoreStudyRun(copy(run))
+  for (let i = 0; i < 3; i++) {
+    recordOutcome(run, 'correct')
+    nextQuestion(run, () => .999, (question, wrong) => adaptReappearance(question, wrong, course, known))
+  }
+  assert.equal(current(run).id, '1')
+  assert.equal(current(run).target, 'a')
+  assert.deepEqual(current(run).options, ['i', 'a'])
+  assert.deepEqual(restoreStudyRun(copy(run)).queue[run.cursor], current(run))
+  assert.equal(adaptReappearance(run.queue[0], 'u', course, known), run.queue[0])
+  const homophone = { ...run.queue[0], options: ['a', 'same', 'u'] }
+  assert.equal(adaptReappearance(homophone, 'same', course, new Set(['a', 'same'])), homophone)
+})
+
+test('pair accuracy counts its items while progress and completed quantity count the activity once', () => {
+  const pair = { ...question('pair', 'pair'), keys: ['a', 'i', 'u', 'e', 'o'] }
+  const run = newRun([pair, ...exercises(5)], 'lesson')
+  function match(target, selected) {
+    run.pairChoice = target
+    return recordPair(run, selected, key => key)
+  }
+  match('a', 'a')
+  match('i', 'i')
+  const wrong = match('u', 'o')
+  assert.equal(wrong.reason, 'pair_mismatch')
+  assert.equal(wrong.question.target, 'u')
+  assert.equal(wrong.answer, 'o')
+  assert.equal(run.feedback, null)
+  assert.equal(match('u', 'o').immediateRetry, true)
+  match('e', 'e')
+  match('u', 'u')
+  match('o', 'o')
+  assert.equal(run.stats.assessed, 1)
+  assert.equal(assessedItems(run.stats), 5)
+  assert.equal(run.stats.firstCorrect, 4)
+  assert.equal(run.stats.firstWrong, 1)
+  assert.deepEqual(run.stats.pairs, { total: 5, firstCorrect: 4, firstWrong: 1, retryCorrect: 1 })
+  assert.deepEqual(run.pendingIds, [wrong.question.id])
+  assert.deepEqual(run.reappearanceCandidates, [])
+  nextQuestion(run)
+  assert.deepEqual(progress(run), { value: 1, max: 6 })
+})
+
+test('a legacy partial pair retains its matches without inferring missing first results', () => {
+  const pair = { ...question('pair', 'pair'), keys: ['a', 'i', 'u'] }
+  const run = restoreStudyRun(copy({ ...newRun([pair], 'lesson'), matched: ['a', 'i'] }))
+  const entries = abandonPairs(run, 'skipped', key => key)
+  assert.deepEqual(entries.map(entry => entry.question.target), ['u'])
+  assert.equal(run.stats.assessed, 1)
+  assert.equal(assessedItems(run.stats), 1)
+  assert.equal(run.stats.firstCorrect, 0)
+  assert.deepEqual(run.matched, ['a', 'i'])
 })

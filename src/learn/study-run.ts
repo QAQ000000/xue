@@ -1,11 +1,13 @@
-import type { StudyEvent, StudyOutcome, StudyQuestion, StudySource, StudyStats } from '../shared/study'
+import { isCorrectOutcome, type StudyErrorReason, type StudyEvent, type StudyOutcome, type StudyQuestion, type StudySource, type StudyStats } from '../shared/study'
 import { pairItem, pairOptions } from '../shared/pairing'
+import { gradeChoice } from '../shared/judging'
 
 const minGap = 3
 const maxGap = 5
 const reappearanceRatio = .2
 
-type ReappearanceCandidate = { question: StudyQuestion; after: number }
+type ReappearanceCandidate = { question: StudyQuestion; after: number; wrongChoice?: string }
+type ReappearanceVariant = (question: StudyQuestion, wrongChoice?: string) => StudyQuestion
 
 export interface StudyRun {
   format: 2
@@ -26,9 +28,13 @@ export interface StudyRun {
   activeMs?: number
   hint: boolean
   typed: string
+  draftVersion?: number
+  inputRetried?: boolean
+  inputRetryReason?: StudyErrorReason
   matched: string[]
   pairChoice: string
   pairErrors?: Record<string, number>
+  pairUnscored?: string[]
   failedTrace: number
   lastTraceScore?: number
   feedback: StudyEvent | null
@@ -47,7 +53,8 @@ function isOriginalExercise(question: StudyQuestion) {
 }
 
 function clearedAnswer() {
-  return { hint: false, typed: '', matched: [], pairChoice: '', pairErrors: undefined, failedTrace: 0, lastTraceScore: undefined, feedback: null }
+  return { hint: false, typed: '', draftVersion: undefined, inputRetried: undefined, inputRetryReason: undefined,
+    matched: [], pairChoice: '', pairErrors: undefined, pairUnscored: undefined, failedTrace: 0, lastTraceScore: undefined, feedback: null }
 }
 
 export function newRun(queue: StudyQuestion[], source: StudySource, { supplement, replay = false }: { supplement?: boolean; replay?: boolean } = {}): StudyRun {
@@ -74,7 +81,7 @@ export function restoreStudyRun(saved: SavedStudyRun, replay = false): StudyRun 
   if (run.finished || round > 0 || transition) {
     if (!run.finished) {
       // Earlier successful attempts in this retry round have already left its remaining queue.
-      const currentSolved = run.feedback?.outcome === 'correct'
+      const currentSolved = run.feedback ? isCorrectOutcome(run.feedback.outcome) : false
       for (const question of [...run.queue.slice(run.cursor + Number(currentSolved)), ...nextQueue]) {
         markPending(run, question)
       }
@@ -111,7 +118,7 @@ export function shuffled<T>(items: T[], random = Math.random) {
   return result
 }
 
-export function nextQuestion(run: StudyRun, random = Math.random) {
+export function nextQuestion(run: StudyRun, random = Math.random, variant?: ReappearanceVariant) {
   if (run.finished || !run.feedback) return
   if (!isLastQuestion(run) && run.feedback.question.placement !== 'reappearance' && run.reappearances < run.reappearanceLimit) {
     // Earlier mistakes have earlier deadlines. Take the first eligible one and keep an original question between appearances.
@@ -120,7 +127,8 @@ export function nextQuestion(run: StudyRun, random = Math.random) {
     const index = run.reappearanceCandidates.findIndex(item => run.exercisesCompleted >= item.after)
     if (index >= 0) {
       const [candidate] = run.reappearanceCandidates.splice(index, 1)
-      run.queue.splice(run.cursor + 1, 0, { ...shuffleQuestion(candidate.question, random), placement: 'reappearance' })
+      const question = variant?.(candidate.question, candidate.wrongChoice) ?? candidate.question
+      run.queue.splice(run.cursor + 1, 0, { ...shuffleQuestion(question, random), placement: 'reappearance' })
       run.reappearances++
     }
   }
@@ -172,19 +180,31 @@ function clearPending(run: StudyRun, question: StudyQuestion) {
   run.stats.pending = run.pendingIds.length
 }
 
-export function recordOutcome(run: StudyRun, outcome: StudyOutcome, details: Pick<StudyEvent, 'answer' | 'expected' | 'score'> = {}): StudyEvent {
+export function recordOutcome(run: StudyRun, outcome: StudyOutcome, details: Pick<StudyEvent, 'answer' | 'expected' | 'score' | 'reason'> = {}): StudyEvent {
   const question = run.queue[run.cursor]
   const round = Number(question.placement === 'reappearance')
   const countInResult = question.placement !== 'warmup'
   const stats = run.stats
+  const retried = question.kind === 'trace' ? run.failedTrace > 0 : question.kind === 'input' && Boolean(run.inputRetried)
   const event: StudyEvent = {
     question, outcome, round, instanceId: [round, run.cursor].join('-'),
-    ...(question.kind === 'trace' && run.failedTrace > 0 ? { immediateRetry: true } : {}),
+    ...(retried ? { immediateRetry: true } : {}),
+    ...(outcome === 'revealed' ? { reason: 'reveal' as const } : outcome === 'skipped' ? { reason: 'skip' as const } : {}),
     ...details,
   }
   if (outcome === 'hint') {
     run.hint = true
     if (countInResult) stats.hints++
+    return event
+  }
+  if (outcome === 'retry_available') {
+    if (question.kind === 'trace') {
+      run.failedTrace = 1
+      run.lastTraceScore = details.score
+    } else if (question.kind === 'input') {
+      run.inputRetried = true
+      run.inputRetryReason = details.reason
+    }
     return event
   }
   if (outcome === 'trace_failed') {
@@ -198,14 +218,19 @@ export function recordOutcome(run: StudyRun, outcome: StudyOutcome, details: Pic
   if (countInResult && outcome !== 'introduced') {
     const abandoned = outcome === 'revealed' || outcome === 'skipped'
     const wrong = outcome === 'incorrect' || outcome === 'hint_incorrect' || outcome === 'trace_failed'
+    const correct = isCorrectOutcome(outcome)
     if (!round) {
       stats.assessed++
       if (!abandoned) run.exercisesCompleted++
-      if (outcome === 'correct' && !run.failedTrace) stats.firstCorrect++
-      if (wrong || run.failedTrace) stats.firstWrong++
+      if (question.kind === 'pair') stats.pairActivities = (stats.pairActivities ?? 0) + 1
+      else {
+        if (correct && !retried) stats.firstCorrect++
+        if (wrong || retried) stats.firstWrong++
+      }
     }
-    if (outcome === 'correct') {
-      if (round || run.failedTrace) stats.retryCorrect++
+    if (correct) {
+      if (round || retried) stats.retryCorrect++
+      if (retried) stats.immediateRetryCorrect = (stats.immediateRetryCorrect ?? 0) + 1
       if (round) stats.reappearanceCorrect = (stats.reappearanceCorrect ?? 0) + 1
       clearPending(run, question)
     } else {
@@ -215,7 +240,7 @@ export function recordOutcome(run: StudyRun, outcome: StudyOutcome, details: Pic
     if (question.kind !== 'pair' && !round && !abandoned && (wrong || outcome === 'hint_correct') && run.reappearances < run.reappearanceLimit
       && !run.reappearanceCandidates.some(item => item.question.id === question.id)
       && !run.queue.some(item => item.placement === 'reappearance' && item.id === question.id)) {
-      run.reappearanceCandidates.push({ question, after: run.exercisesCompleted + minGap })
+      run.reappearanceCandidates.push({ question, after: run.exercisesCompleted + minGap, wrongChoice: details.answer })
     }
   }
   run.feedback = event
@@ -226,15 +251,11 @@ function pairStats(run: StudyRun) {
   return run.stats.pairs ??= { total: 0, firstCorrect: 0, firstWrong: 0, retryCorrect: 0 }
 }
 
-function beginPairScoring(run: StudyRun, question: StudyQuestion) {
+function beginPairScoring(run: StudyRun) {
   if (run.pairErrors) return
   run.pairErrors = {}
-  // Older checkpoints saved successful matches without individual scores.
-  if (run.matched.length && !question.placement) {
-    const stats = pairStats(run)
-    stats.total += run.matched.length
-    if (!run.hint) stats.firstCorrect += run.matched.length
-  }
+  // Older checkpoints saved matches without an individual first result.
+  if (run.matched.length) run.pairUnscored = [...run.matched]
 }
 
 function pairEvent(run: StudyRun, question: StudyQuestion, key: string, outcome: StudyOutcome, expected: string, answer?: string): StudyEvent {
@@ -244,6 +265,7 @@ function pairEvent(run: StudyRun, question: StudyQuestion, key: string, outcome:
     question: pairItem(question, key), outcome, expected, answer, round,
     instanceId: [round, run.cursor, 'pair', question.keys!.indexOf(key), errors].join('-'),
     immediateRetry: errors > 0,
+    ...(outcome === 'revealed' ? { reason: 'reveal' } : outcome === 'skipped' ? { reason: 'skip' } : {}),
   }
 }
 
@@ -253,10 +275,12 @@ export function recordPair(run: StudyRun, selected: string, reading: (key: strin
   if (run.finished || run.feedback || question?.kind !== 'pair' || !question.keys?.includes(key) ||
     !pairOptions(question).includes(selected) || run.matched.includes(key) || run.matched.includes(selected)) return
 
-  beginPairScoring(run, question)
-  const right = key === selected
+  beginPairScoring(run)
+  const result = gradeChoice('pair', selected, key)
+  const right = result.outcome === 'correct'
   const event = pairEvent(run, question, key, right ? (run.hint ? 'hint_correct' : 'correct') : (run.hint ? 'hint_incorrect' : 'incorrect'),
     reading(key), reading(selected))
+  event.reason = result.reason
   run.pairChoice = ''
   if (question.placement !== 'warmup' && !event.round) {
     const stats = pairStats(run)
@@ -269,24 +293,22 @@ export function recordPair(run: StudyRun, selected: string, reading: (key: strin
   if (!right) {
     const errors = run.pairErrors!
     errors[key] = (errors[key] ?? 0) + 1
+    if (question.placement !== 'warmup') markPending(run, event.question)
     return event
   }
   run.matched.push(key)
   if (run.matched.length === question.keys.length) {
     // The activity advances once. The individual matches supply the accuracy evidence.
-    const mistakes = Object.keys(run.pairErrors ?? {}).length > 0
     recordOutcome(run, run.hint ? 'hint_correct' : 'correct')
-    if (mistakes && !event.round && question.placement !== 'warmup') {
-      if (!run.hint) run.stats.firstCorrect--
-      run.stats.firstWrong++
-    }
+    if (!event.round && question.placement !== 'warmup') finishPairScoring(run, question)
+    clearPending(run, question)
   }
   return event
 }
 
 export function abandonPairs(run: StudyRun, outcome: 'skipped' | 'revealed', reading: (key: string) => string) {
   const question = run.queue[run.cursor]
-  beginPairScoring(run, question)
+  beginPairScoring(run)
   const remaining = (question.keys ?? []).filter(key => !run.matched.includes(key))
   const events = remaining.map(key => pairEvent(run, question, key, outcome, reading(key)))
   if (question.placement !== 'warmup' && question.placement !== 'reappearance') {
@@ -297,7 +319,20 @@ export function abandonPairs(run: StudyRun, outcome: 'skipped' | 'revealed', rea
   if (question.placement !== 'warmup') {
     clearPending(run, question)
     for (const event of events) markPending(run, event.question)
-    if (run.pairErrors && Object.keys(run.pairErrors).length && question.placement !== 'reappearance') run.stats.firstWrong++
+    if (question.placement !== 'reappearance') finishPairScoring(run, question)
   }
   return events
+}
+
+function finishPairScoring(run: StudyRun, question: StudyQuestion) {
+  const stats = run.stats
+  const errors = run.pairErrors ?? {}
+  const unscored = run.pairUnscored ?? []
+  stats.pairAssessed = (stats.pairAssessed ?? 0) + (question.keys?.length ?? 0) - unscored.length
+  stats.firstWrong += Object.keys(errors).length
+  if (!run.hint) stats.firstCorrect += run.matched.filter(key => !errors[key] && !unscored.includes(key)).length
+}
+
+export function assessedItems(stats: StudyStats) {
+  return stats.assessed - (stats.pairActivities ?? 0) + (stats.pairAssessed ?? 0)
 }

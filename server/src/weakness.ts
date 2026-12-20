@@ -8,7 +8,9 @@ import { requireUser } from './auth.js'
 import { getCourse } from './course.js'
 import type { AppDb } from './db.js'
 
-export type WeaknessEvidence = Pick<StudyEvent, 'question' | 'round' | 'outcome' | 'answer' | 'immediateRetry'> & { day: string }
+export type WeaknessEvidence = Pick<StudyEvent, 'question' | 'round' | 'outcome' | 'answer' | 'immediateRetry'> & {
+  day: string; attemptId?: string; instanceId?: string
+}
 
 type Context = {
   course: (question: StudyQuestion) => Course | undefined
@@ -31,8 +33,46 @@ type Candidate = {
 
 const dayMs = 86_400_000
 const influence: Partial<Record<StudyEvent['outcome'], number>> = {
-  correct: 0, incorrect: 1, hint: .65, hint_correct: .65, hint_incorrect: 1,
-  revealed: .8, skipped: .35, trace_failed: 1,
+  correct: 0, acceptable: 0, retry_available: .3, incorrect: 1, hint: .65, hint_correct: .65, hint_incorrect: 1,
+  revealed: 1, skipped: .5, trace_failed: 1,
+}
+
+const wrong = (item: WeaknessEvidence) => item.outcome === 'incorrect' || item.outcome === 'hint_incorrect' || item.outcome === 'trace_failed'
+
+function attemptWeights(ordered: WeaknessEvidence[]) {
+  const attempts = new Map<string, WeaknessEvidence[]>()
+  for (const [index, item] of ordered.entries()) {
+    // Pair event IDs end in an attempt number. Group all activity events for this target together.
+    const instance = item.question.kind === 'pair' && item.question.target ? item.instanceId?.replace(/-\d+$/, '') : item.instanceId
+    const key = item.attemptId && instance ? JSON.stringify([item.attemptId, instance]) : String(index)
+    const events = attempts.get(key) ?? []
+    events.push(item)
+    attempts.set(key, events)
+  }
+  const weights = new Map<string, number>()
+  for (const events of attempts.values()) {
+    const first = events.filter(item => !item.immediateRetry).at(-1)
+    const latest = events[0]
+    const failures = events.filter(wrong).length
+    const soft = events.find(item => item.outcome === 'retry_available')
+    const corrected = events.some(item => item.immediateRetry && influence[item.outcome] === 0)
+    let weight = events.reduce((maximum, item) => Math.max(maximum, influence[item.outcome]!), 0)
+    if (latest.round) {
+      if (!failures) continue
+      weight = 1.5
+    } else if (corrected && latest.question.kind === 'pair' && failures) {
+      weight = .5
+    } else if (soft && corrected) {
+      weight = soft.question.kind === 'input' ? .2 : .3
+    } else if (failures > 1 || (soft && failures)) {
+      weight = 1.2
+    } else if (!first && !failures) {
+      continue
+    }
+    const day = first?.day ?? latest.day
+    weights.set(day, Math.max(weight, weights.get(day) ?? 0))
+  }
+  return [...weights].sort(([a], [b]) => b.localeCompare(a)).map(([, weight]) => weight)
 }
 
 function difficulty(candidate: Candidate) {
@@ -100,13 +140,9 @@ export function selectWeakness(evidence: readonly WeaknessEvidence[], context: C
     })
     if (!selected) continue
 
-    // Each day contributes one first-attempt observation per skill.
-    const firstDays = new Map<string, number>()
     const confusion = new Map<string, number>()
     const confusionDays = new Set<string>()
     for (const item of ordered) {
-      const result = influence[item.outcome]!
-      if (item.round === 0 && !item.immediateRetry) firstDays.set(item.day, Math.max(result, firstDays.get(item.day) ?? 0))
       if (item.answer && ['incorrect', 'hint_incorrect'].includes(item.outcome)) {
         const key = item.answer
         const observed = JSON.stringify([item.day, key])
@@ -119,7 +155,8 @@ export function selectWeakness(evidence: readonly WeaknessEvidence[], context: C
     if (target) for (const [key, days] of pairConfusions.get(stageId + '/' + target) ?? []) {
       confusion.set(key, (confusion.get(key) ?? 0) + days.size)
     }
-    const firstResults = [...firstDays.values()]
+    // An activity contributes one weighted outcome. Each skill/day uses the highest activity weight.
+    const firstResults = attemptWeights(ordered)
     const history = (firstResults.reduce((sum, value) => sum + value, 0) + .75) / (firstResults.length + 3)
     const recent = (firstResults.slice(0, 3).reduce((sum, value) => sum + value, 0) + .25) / (Math.min(3, firstResults.length) + 1)
     const days = Math.max(0, (Date.parse(context.today) - Date.parse(ordered[0].day)) / dayMs)
@@ -181,7 +218,8 @@ export function selectWarmup(evidence: readonly WeaknessEvidence[], context: Con
 function weaknessData(store: AppDb, userId: number, today: string, stageId?: string) {
   type Row = Omit<WeaknessEvidence, 'question' | 'immediateRetry'> & { question: string; immediateRetry: number | null }
   const rows = store.sqlite.prepare(`
-    SELECT question, outcome, round, answer, day, immediate_retry AS immediateRetry FROM study_attempt_events
+    SELECT question, outcome, round, answer, day, immediate_retry AS immediateRetry,
+      attempt_id AS attemptId, instance_id AS instanceId FROM study_attempt_events
     WHERE user_id = ? AND outcome <> 'introduced' ${stageId ? 'AND stage_id = ?' : ''}
     ORDER BY id DESC
   `).all(userId, ...(stageId ? [stageId] : [])) as Row[]

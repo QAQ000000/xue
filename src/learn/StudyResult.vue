@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import type { StudyRun } from './study-run'
+import { assessedItems, type StudyRun } from './study-run'
 import StudyCelebration from './StudyCelebration.vue'
 
 const props = defineProps<{
@@ -8,7 +8,8 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{ next: []; back: [] }>()
 const stats = computed(() => props.run.stats)
-const perfect = computed(() => stats.value.assessed > 0 && stats.value.firstCorrect === stats.value.assessed && !stats.value.pending)
+const items = computed(() => assessedItems(stats.value))
+const perfect = computed(() => items.value > 0 && stats.value.firstCorrect === items.value && !stats.value.pending)
 const mode = computed(() => {
   if (props.run.source === 'weakness') return 'weakness'
   if (props.run.source === 'mistakes') return 'review'
@@ -19,11 +20,12 @@ const mode = computed(() => {
 })
 const title = computed(() => ({ weakness: '强化完成！', review: '复习完成！', supplement: '补学完成！',
   stage: '阶段完成！', perfect: '完美通关！', lesson: '闯关成功！', pending: '本关完成！' })[mode.value])
-const accuracy = computed(() => stats.value.assessed ? Math.round(stats.value.firstCorrect * 100 / stats.value.assessed) : null)
+const accuracy = computed(() => items.value ? Math.round(stats.value.firstCorrect * 100 / items.value) : null)
 const seconds = computed(() => typeof props.run.activeMs === 'number' ? Math.floor(props.run.activeMs / 1000) : null)
 const detailRows = computed(() => [
-  ['首次独立答对', stats.value.assessed ? `${stats.value.firstCorrect} / ${stats.value.assessed}` : 0],
+  ['首次独立答对', items.value ? `${stats.value.firstCorrect} / ${items.value}` : 0],
   ['首次错误', stats.value.firstWrong], ['使用提示', stats.value.hints],
+  ['原地重试答对', stats.value.immediateRetryCorrect],
   ['关内重现答对', stats.value.reappearanceCorrect],
   ['查看答案', stats.value.revealed], ['主动跳过', stats.value.skipped],
   ['首次配对正确率', stats.value.pairs?.total ? `${Math.round(stats.value.pairs.firstCorrect * 100 / stats.value.pairs.total)}%（${stats.value.pairs.firstCorrect} / ${stats.value.pairs.total}）` : 0],

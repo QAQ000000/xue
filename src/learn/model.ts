@@ -14,7 +14,7 @@ export type Step =
   | { kind: 'sentence'; key: string }
   | { kind: 'listen' | 'read' | 'beat'; target: string; options: string[]; word?: string; prompt?: string; retry?: boolean }
   | { kind: 'pair'; keys: string[] }
-  | { kind: 'input'; key: string }
+  | { kind: 'input'; key: string; strictRomaji?: boolean }
 
 export type Attempt = {
   id: string
@@ -86,7 +86,7 @@ export function buildSteps(course: Course, lesson: Lesson, knownKeys: string[]) 
           if (group.length > 1) steps.push({ kind: 'pair', keys: group })
         }
         introduceWord(activity.optionalInput)
-        steps.push({ kind: 'input', key: activity.optionalInput })
+        steps.push({ kind: 'input', key: activity.optionalInput, strictRomaji: activity.strictRomaji })
       }
     }
   }

@@ -12,7 +12,8 @@ const questionActivity = z.object({
   type: z.enum(['review', 'practice', 'challenge']),
   seconds, questions: z.array(question).min(1).max(100),
   optionalInput: stableId.optional(),
-}).strict()
+  strictRomaji: z.boolean().optional(),
+}).strict().refine(activity => activity.strictRomaji === undefined || !!activity.optionalInput)
 const activity = z.union([
   z.object({ type: z.literal('teachTrace'), seconds, items: z.array(stableId).min(1).max(20) }).strict(),
   questionActivity,

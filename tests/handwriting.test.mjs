@@ -49,6 +49,6 @@ test('KanjiVG handwriting samples, tolerance and threshold', async () => {
     for (const key of ['exact', 'one', 'complex']) assert.equal(result[key], 100, key)
     for (const key of ['shifted', 'scaled', 'jitter', 'reordered']) assert.ok(result[key] >= 70, key)
     for (const key of ['part', 'missing', 'wrong', 'empty', 'tap', 'scribble', 'repeated', 'line']) assert.ok(result[key] < 70, key)
-    assert.deepEqual(result.grades, ['未通过', '通过', '良好', '优秀'])
+    assert.deepEqual(result.grades, ['未通过', '通过', '正确', '优秀'])
   } finally { await browser.close() }
 })

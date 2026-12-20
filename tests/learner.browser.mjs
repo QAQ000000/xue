@@ -42,6 +42,17 @@ async function drawGuide(page) {
   }
 }
 
+async function drawOffGuide(page, board) {
+  await board.scrollIntoViewIfNeeded()
+  const box = await board.boundingBox()
+  assert.ok(box)
+  const x = box.x + box.width * 0.1
+  await page.mouse.move(x, box.y + box.height * 0.12)
+  await page.mouse.down()
+  await page.mouse.move(x, box.y + box.height * 0.88, { steps: 12 })
+  await page.mouse.up()
+}
+
 async function checkTraceFailure(page) {
   const board = page.locator('.board svg')
   const check = page.getByRole('button', { name: '检查书写', exact: true })
@@ -51,22 +62,26 @@ async function checkTraceFailure(page) {
   assert.equal(await check.isEnabled(), false)
   const point = { x: box.x + box.width / 2, y: box.y + box.height / 2 }
   await page.mouse.click(point.x, point.y)
-  await check.click()
-  await page.getByText(/未通过.*请再描一次/).waitFor()
   assert.equal(await check.isEnabled(), false)
+  await drawOffGuide(page, board)
+  await check.click()
+  await page.locator('.soft-retry').getByText(/请再描一次/).waitFor()
+  assert.equal(await check.isEnabled(), false)
+  const before = await savedRun(page, false, 'h01')
+  const beforeLibrary = await (await page.request.get(new URL('/api/study/mistakes', page.url()).href)).json()
+  assert.ok(!beforeLibrary.items.some(item => item.question.id === before.queue[before.cursor].id))
   await page.reload()
   await page.getByRole('button', { name: '继续学习' }).click()
-  await page.getByText(/未通过.*请再描一次/).waitFor()
-  await board.scrollIntoViewIfNeeded()
-  const restored = await board.boundingBox()
-  assert.ok(restored)
-  await page.mouse.click(restored.x + restored.width / 2, restored.y + restored.height / 2)
+  await page.locator('.soft-retry').getByText(/请再描一次/).waitFor()
+  await drawOffGuide(page, board)
   await check.click()
   await page.locator('.study-feedback').getByText(/未通过/).waitFor()
   const saved = await savedRun(page, false, 'h01')
-  assert.equal(saved.failedTrace, 2)
+  assert.equal(saved.feedback.outcome, 'incorrect')
+  assert.equal(saved.feedback.immediateRetry, true)
   const library = await (await page.request.get(new URL('/api/study/mistakes', page.url()).href)).json()
-  assert.equal(library.items.find(item => item.question.id === saved.feedback.question.id).failures, 2)
+  const mistake = library.items.find(item => item.question.id === saved.feedback.question.id)
+  assert.equal(mistake.errors + mistake.failures, 1)
   await page.getByRole('button', { name: '继续', exact: true }).click()
 }
 
@@ -100,10 +115,19 @@ async function checkMobileProgress(page) {
 async function checkMapStates(browser, base) {
   const phone = await browser.newPage({ viewport: { width: 414, height: 896 }, isMobile: true, hasTouch: true })
   const firstNode = phone.locator('.stop .node').first()
-  const layout = () => phone.locator('.stop').evaluateAll(([first, second]) => ({
-    firstHeight: first.getBoundingClientRect().height,
-    secondTop: second.getBoundingClientRect().top,
-  }))
+  const sizes = [414, 390, 320]
+  const layout = async () => {
+    const measurements = []
+    for (const width of sizes) {
+      await phone.setViewportSize({ width, height: 896 })
+      measurements.push(await phone.locator('.stop').evaluateAll(([first, second]) => ({
+        firstHeight: first.getBoundingClientRect().height,
+        secondTop: second.getBoundingClientRect().top,
+        overflow: document.documentElement.scrollWidth > innerWidth,
+      })))
+    }
+    return measurements
+  }
   const post = async (path, data, status = 200, method = 'post') => {
     const result = await phone.request[method](base + path, { data })
     assert.equal(result.status(), status, await result.text())
@@ -157,9 +181,10 @@ async function checkMapStates(browser, base) {
     const needsReview = await layout()
     await checkMobileRoad(phone)
 
-    assert.equal(guest.firstHeight, 114)
+    assert.equal(guest[0].firstHeight, 114)
+    assert.ok(guest.every(item => !item.overflow))
     for (const item of [fresh, inProgress, completed, needsReview]) assert.deepEqual(item, guest)
-    console.log('414px map layout', { guest, fresh, inProgress, completed, needsReview })
+    console.log('Map layout stays aligned for guests and all progress states at 414px, 390px and 320px')
   } finally {
     await phone.close()
   }
@@ -493,6 +518,7 @@ async function checkPairing(browser, base, mode) {
       assert.equal(await page.getByRole('button', { name: '继续', exact: true }).count(), 0)
       assert.ok(await roman(option).isDisabled())
       assert.match(await kana(key).evaluate(button => getComputedStyle(button).animationName), /pair-shake/)
+      await roman(option).dispatchEvent('click')
     }
   }
   try {
@@ -571,8 +597,118 @@ async function checkPairing(browser, base, mode) {
     await press(page.getByRole('button', { name: 'o', exact: true }))
     await press(page.getByRole('button', { name: '完成', exact: true }))
     await press(page.getByRole('button', { name: '查看详情' }))
+    const metrics = await page.locator('.metric strong').allTextContents()
+    assert.deepEqual(metrics.slice(0, 2), ['2', Math.round((expected[0] + 1) * 100 / 6) + '%'])
     const score = Math.round(expected[0] * 20)
     await page.getByText(`${score}%（${expected[0]} / 5）`, { exact: true }).waitFor()
+  } finally {
+    await page.close()
+  }
+}
+
+async function checkGradedInput(browser, base) {
+  const page = await browser.newPage({ ...devices['Pixel 7'], viewport: { width: 390, height: 844 }, reducedMotion: 'reduce' })
+  page.setDefaultTimeout(6000)
+  inspectErrors(page)
+  const scope = 'lesson:hiragana:h01'
+  const input = { id: 'h01:input:home:browser', stageId: 'hiragana', lessonId: 'h01', version: 0,
+    kind: 'input', key: 'home', knowledgeIds: ['word/home'] }
+  const inputs = ['acceptable', 'corrected', 'exhausted'].map(mode => ({ ...input, id: input.id + ':' + mode }))
+  const submit = page.getByRole('button', { name: '检查拼写', exact: true })
+  const textbox = page.getByRole('textbox', { name: '输入罗马字' })
+  const retry = page.locator('.soft-retry').getByText('请检查拼写，再试一次。', { exact: true })
+  const feedback = page.locator('.study-feedback')
+  const lessonProgress = page.locator('.lesson-progress')
+  const outcomes = []
+  page.on('request', request => {
+    if (!request.url().endsWith('/api/study/session') || request.method() !== 'PUT') return
+    const event = request.postDataJSON().event
+    if (event) outcomes.push(event.outcome)
+  })
+  const library = async () => (await (await page.request.get(base + '/api/study/mistakes')).json()).items
+  try {
+    const registration = await page.request.post(base + '/api/auth/register', { data: {
+      username: 'browser_grading', password, nickname: '输入判题测试',
+    } })
+    assert.equal(registration.status(), 201, await registration.text())
+    const saved = await page.request.put(base + '/api/study/session', { data: {
+      scope, revision: 0, mutationId: 'input-start', session: newRun(inputs, 'lesson'),
+    } })
+    assert.equal(saved.status(), 200, await saved.text())
+    await page.goto(base)
+    await page.getByRole('button', { name: '继续学习' }).tap()
+    await textbox.fill('i')
+    await textbox.press('Enter')
+    await textbox.press('Backspace')
+    await textbox.dispatchEvent('compositionstart')
+    await textbox.fill('  ＩＥ  ')
+    assert.equal(await submit.isEnabled(), false)
+    await textbox.dispatchEvent('keydown', { key: 'Enter', isComposing: true, bubbles: true, cancelable: true })
+    assert.equal(await feedback.count(), 0)
+    assert.equal(await textbox.isEnabled(), true)
+    assert.deepEqual(outcomes, [])
+    await textbox.dispatchEvent('compositionend', { data: '  ＩＥ  ' })
+    await textbox.press('Enter')
+    await feedback.getByText('答对了！', { exact: true }).waitFor()
+    const acceptable = await savedRun(page, false, 'h01')
+    assert.equal(acceptable.feedback.outcome, 'acceptable')
+    assert.equal(acceptable.stats.firstCorrect, 1)
+    assert.deepEqual(await library(), [])
+    await page.getByRole('button', { name: '继续', exact: true }).tap()
+    await lessonProgress.getByText('2 / 3', { exact: true }).waitFor()
+
+    await textbox.fill('ixe')
+    await submit.tap()
+    await retry.waitFor()
+    assert.equal(await textbox.inputValue(), 'ixe')
+    assert.equal(await feedback.count(), 0)
+    assert.deepEqual(await library(), [])
+    const soft = await savedRun(page, false, 'h01')
+    assert.equal(soft.cursor, 1)
+    assert.equal(soft.typed, 'ixe')
+
+    const draftSaved = page.waitForResponse(response =>
+      response.url().endsWith('/api/study/session/draft') && response.request().method() === 'PATCH' &&
+      response.request().postDataJSON().typed === 'ix')
+    await textbox.fill('ix')
+    const draft = await draftSaved
+    assert.equal(draft.status(), 204, await draft.text())
+    await page.setViewportSize({ width: 320, height: 720 })
+    await page.reload()
+    await page.getByRole('button', { name: '继续学习' }).tap()
+    await retry.waitFor()
+    assert.equal(await textbox.inputValue(), 'ix')
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 320)
+    await checkMobileProgress(page)
+    await textbox.fill('IE')
+    await submit.tap()
+    await feedback.getByText('答对了！', { exact: true }).waitFor()
+    const corrected = await savedRun(page, false, 'h01')
+    assert.equal(corrected.feedback.immediateRetry, true)
+    assert.equal(corrected.stats.firstCorrect, 1)
+    assert.equal(corrected.stats.firstWrong, 1)
+    assert.deepEqual(await library(), [])
+    await page.getByRole('button', { name: '继续', exact: true }).tap()
+    await lessonProgress.getByText('3 / 3', { exact: true }).waitFor()
+
+    await textbox.fill('ixe')
+    await submit.tap()
+    await retry.waitFor()
+    await textbox.fill('iee')
+    await submit.tap()
+    await feedback.getByText('答错了', { exact: true }).waitFor()
+    await feedback.getByText('正确答案 ie', { exact: true }).waitFor()
+    const exhausted = await savedRun(page, false, 'h01')
+    assert.equal(exhausted.feedback.outcome, 'incorrect')
+    assert.equal(exhausted.feedback.immediateRetry, true)
+    assert.deepEqual((await library()).map(item => [item.question.id, item.lastAnswer, item.errors, item.lastErrorReason]),
+      [[inputs[2].id, 'iee', 1, 'long_vowel']])
+    assert.deepEqual(outcomes, ['acceptable', 'retry_available', 'acceptable', 'retry_available', 'incorrect'])
+    await page.getByRole('button', { name: '完成', exact: true }).tap()
+    await page.locator('.study-result').waitFor()
+    assert.deepEqual((await page.locator('.metric strong').allTextContents()).slice(0, 2), ['3', '33%'])
+    await page.getByRole('button', { name: '查看详情' }).tap()
+    await page.getByRole('dialog', { name: '学习详情' }).getByText('原地重试答对', { exact: true }).waitFor()
   } finally {
     await page.close()
   }
@@ -651,7 +787,9 @@ async function continueLesson(page, { exerciseMistakes = false, practice = false
   let normalTotal
   let previousProgress = 0
   const firstPositions = new Map()
+  const wrongChoices = new Map()
   const reappeared = new Set()
+  let checkedVariants = 0
   let originals = 0
   const originalExercise = question => !question.placement && question.kind !== 'word' && question.kind !== 'sentence'
   const starting = await savedRun(page, practice, lessonId)
@@ -673,9 +811,12 @@ async function continueLesson(page, { exerciseMistakes = false, practice = false
         assert.equal(run.stats.firstWrong, 6, 'first trace failures and original mistakes count exactly once')
         assert.equal(run.stats.revealed, 1)
         assert.equal(run.stats.skipped, 1)
-        assert.equal(run.stats.firstCorrect, originals - 8)
+        const pairs = run.queue.filter(item => originalExercise(item) && item.kind === 'pair')
+        const pairItems = pairs.reduce((count, item) => count + item.keys.length, 0)
+        assert.equal(run.stats.firstCorrect, originals - pairs.length + pairItems - 8)
         assert.ok(reappeared.size <= Math.ceil(originals * 0.2))
         assert.ok(!reappeared.has(revealed) && !reappeared.has(skipped))
+        assert.ok(checkedVariants > 0, 'the lesson included a targeted multiple-choice variation')
       }
       if (failFirstChoice) assert.ok(intentionalMistake, 'practice included a deliberately incorrect answer')
       if (practice) {
@@ -708,6 +849,21 @@ async function continueLesson(page, { exerciseMistakes = false, practice = false
       reappeared.add(question.id)
       const original = session.queue.find(item => item.id === question.id && !item.placement)
       if (question.options?.length > 1 && original?.options) assert.notDeepEqual(question.options, original.options)
+      const confused = wrongChoices.get(question.id)
+      if (confused && ['listen', 'read'].includes(question.kind) && original?.options?.length > 2) {
+        assert.equal(question.target, original.target)
+        assert.deepEqual(question.knowledgeIds, original.knowledgeIds)
+        const savedProgress = await (await page.request.get(new URL('/api/progress', page.url()).href)).json()
+        const seenGuides = session.queue.slice(0, session.cursor).filter(item => item.kind === 'trace').map(item => item.key)
+        const known = new Set([...(savedProgress.knowledgeByStage[question.stageId] ?? []), ...seenGuides])
+        if ([original.target, confused].every(option => known.has(option))) {
+          assert.deepEqual([...question.options].sort(), [original.target, confused].sort())
+          assert.equal(await page.locator('.lesson .option').count(), 2)
+          checkedVariants++
+        } else {
+          assert.deepEqual([...question.options].sort(), [...original.options].sort())
+        }
+      }
     } else if (assessed) {
       originals++
       firstPositions.set(question.id, originals)
@@ -743,6 +899,10 @@ async function continueLesson(page, { exerciseMistakes = false, practice = false
         const wrong = options.filter({ hasNotText: new RegExp('^' + answer + '$') }).first()
         await wrong.click()
         await page.getByText('答错了', { exact: false }).waitFor()
+        if (assessed) {
+          const checkpoint = await savedRun(page, practice, lessonId)
+          wrongChoices.set(question.id, checkpoint.feedback.answer)
+        }
         intentionalMistake = true
         if (repeated) {
           retryWrong = true
@@ -837,6 +997,7 @@ try {
   await checkStudyTimer(browser, base)
   await checkLegacyRound(browser, base)
   for (const mode of ['perfect', 'retry', 'skip', 'reveal']) await checkPairing(browser, base, mode)
+  await checkGradedInput(browser, base)
   if (process.env.HIYORI_TEST_WEBKIT === '1') await checkWebKitSettings(base)
   await checkMapStates(browser, base)
   const desktop = await browser.newContext({ viewport: { width: 1366, height: 900 } })
@@ -875,9 +1036,9 @@ try {
   await page.getByRole('button', { name: '演示笔顺' }).click()
   await page.locator('.board g[stroke="#ec833d"] path').first().waitFor()
   assert.equal(await page.getByRole('button', { name: '检查书写', exact: true }).isEnabled(), false)
-  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
+  await drawOffGuide(page, board)
   await page.getByRole('button', { name: '检查书写', exact: true }).click()
-  await page.getByText(/未通过/).waitFor()
+  await page.locator('.soft-retry').getByText(/请再描一次/).waitFor()
   await page.getByRole('button', { name: '重写', exact: true }).click()
   await drawGuide(page)
   await page.getByRole('button', { name: '检查书写' }).click()

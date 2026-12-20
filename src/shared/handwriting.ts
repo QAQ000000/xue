@@ -1,11 +1,12 @@
 export const HANDWRITING_PASS = 70
 export const HANDWRITING_TOLERANCE = 7
+export const HANDWRITING_MIN_COVERAGE = 0.62
 export type Point = { x: number; y: number }
 export type Stroke = Point[]
 
 export function handwritingGrade(score: number) {
   if (score >= 90) return '优秀'
-  if (score >= 80) return '良好'
+  if (score >= 80) return '正确'
   return score >= HANDWRITING_PASS ? '通过' : '未通过'
 }
 
@@ -30,9 +31,13 @@ function bounds(points: Stroke) {
 
 // Both inputs are equally spaced samples in the SVG's 109 × 109 coordinate system.
 export function scoreHandwriting(guide: Stroke[], ink: Stroke[]) {
+  return assessHandwriting(guide, ink)?.score ?? 0
+}
+
+export function assessHandwriting(guide: Stroke[], ink: Stroke[]) {
   const expected = guide.filter(stroke => stroke.length > 1 && length(stroke) > 0)
   const drawn = ink.filter(stroke => stroke.length > 1 && length(stroke) >= 2.5)
-  if (!expected.length || !drawn.length) return 0
+  if (!expected.length || !drawn.length) return
   const standard = expected.flat()
   const written = drawn.flat()
   const coverage = proximity(standard, written, HANDWRITING_TOLERANCE)
@@ -55,8 +60,11 @@ export function scoreHandwriting(guide: Stroke[], ink: Stroke[]) {
   const score = 40 * coverage + 35 * adherence + 15 * placement + 10 * consistency
   // Avoid a high aggregate when a short stroke was omitted or the same path was traced repeatedly.
   const missedStroke = expected.some(stroke => proximity(stroke, written, HANDWRITING_TOLERANCE) < 0.45)
-  const incomplete = coverage < 0.62 || adherence < 0.58 || missedStroke || lengthRatio < 0.55 || lengthRatio > 1.85
-  return Math.min(incomplete ? HANDWRITING_PASS - 1 : 100, Math.round(score))
+  const incomplete = coverage < HANDWRITING_MIN_COVERAGE || adherence < 0.58 || missedStroke || lengthRatio < 0.55 || lengthRatio > 1.85
+  return {
+    score: Math.min(incomplete ? HANDWRITING_PASS - 1 : 100, Math.round(score)),
+    coverage,
+  }
 }
 
 export function sampleSvgStroke(path: Pick<SVGPathElement, 'getTotalLength' | 'getPointAtLength'>): Stroke {

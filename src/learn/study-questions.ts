@@ -49,13 +49,13 @@ export function restoreLegacy(legacy: Attempt, stageId: string, lessonId: string
   return run
 }
 
-export function readingInput(course: Course, key: string) {
+export function readingInputTokens(course: Course, key: string) {
   const glyphs = new Map(Object.values(course.kana))
-  return [...(course.words[key]?.input ?? '')].map(glyph => glyphs.get(glyph) ?? glyph).join('')
+  return [...(course.words[key]?.input ?? '')].map(glyph => glyphs.get(glyph) ?? glyph)
 }
 
 export function expectedAnswer(question: StudyQuestion, course: Course) {
-  if (question.kind === 'input') return readingInput(course, question.key!)
+  if (question.kind === 'input') return readingInputTokens(course, question.key!).join('')
   if (question.kind === 'pair') return question.keys?.map(key => course.kana[key].join(' · ')).join('，')
   if (question.kind === 'trace') return course.kana[question.key!]?.[0]
   if (question.target) return question.kind === 'read' ? course.kana[question.target]?.[1] : course.kana[question.target]?.[0]

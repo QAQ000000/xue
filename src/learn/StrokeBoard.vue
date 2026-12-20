@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { nextTick, onBeforeUnmount, ref, watch } from 'vue'
-import { sampleSvgStroke, scoreHandwriting } from '../shared/handwriting'
+import { assessHandwriting, sampleSvgStroke } from '../shared/handwriting'
 
 const props = defineProps<{ paths: string[]; disabled?: boolean }>()
 const emit = defineEmits<{ ink: [value: boolean]; hint: [] }>()
@@ -49,7 +49,6 @@ function start(event: PointerEvent) {
   board.value?.setPointerCapture(event.pointerId)
   pointer = event.pointerId
   strokes.value.push(`M${location}l.01 0`)
-  emit('ink', true)
 }
 
 function draw(event: PointerEvent) {
@@ -59,13 +58,20 @@ function draw(event: PointerEvent) {
 }
 
 function end(event: PointerEvent) {
-  if (pointer === event.pointerId) pointer = undefined
+  if (pointer !== event.pointerId) return
+  pointer = undefined
+  void nextTick(emitInk)
+}
+
+function emitInk() {
+  const paths = Array.from(drawing.value?.querySelectorAll('path') ?? [])
+  emit('ink', paths.some(path => path.getTotalLength() >= 2.5))
 }
 
 function undo() {
   if (props.disabled || pointer !== undefined) return
   strokes.value.pop()
-  emit('ink', strokes.value.length > 0)
+  void nextTick(emitInk)
 }
 
 function clear() {
@@ -76,8 +82,9 @@ function clear() {
 }
 
 function check() {
+  if (pointer !== undefined) return
   const read = (group?: SVGGElement) => Array.from(group?.querySelectorAll('path') ?? [], sampleSvgStroke)
-  return scoreHandwriting(read(guide.value), read(drawing.value))
+  return assessHandwriting(read(guide.value), read(drawing.value))
 }
 
 defineExpose({ check, reset: clear })

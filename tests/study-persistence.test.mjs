@@ -108,6 +108,56 @@ test('study migration preserves legacy data and records retries exactly once', a
   }
 })
 
+test('migration from v4 retains attempt, mistake and session data without inventing error details', async t => {
+  const dataDir = await mkdtemp(join(tmpdir(), 'hiyori-study-v4-'))
+  t.after(() => rm(dataDir, { recursive: true, force: true }))
+  const initializer = await createApp({ dataDir })
+  await initializer.close()
+  const prior = createDb(dataDir)
+  const priorSession = JSON.stringify({ id: 'prior-attempt', source: 'lesson', round: 2, transition: true })
+  try {
+    // Recreate the v4 schema in this empty fixture, then insert only fields the former version recorded.
+    prior.sqlite.exec(`
+      DROP INDEX study_attempt_events_soft_retry;
+      DROP INDEX study_attempt_events_result;
+      CREATE UNIQUE INDEX study_attempt_events_result ON study_attempt_events (user_id, attempt_id, instance_id)
+        WHERE outcome NOT IN ('hint', 'trace_failed');
+      ALTER TABLE study_attempt_events DROP COLUMN error_reason;
+      ALTER TABLE study_mistakes DROP COLUMN last_error_reason;
+      DELETE FROM app_migrations WHERE version=5;
+      INSERT INTO users VALUES (99,'legacy-v4','原账号','test','user',0,'2026','2026');
+      INSERT INTO study_attempt_events (user_id,scope,attempt_id,instance_id,stage_id,lesson_id,question_id,version,
+        kind,source,outcome,round,question,score,created_at,day,immediate_retry)
+        VALUES (99,'lesson:hiragana:h01','prior-attempt','2-1','hiragana','h01','trace:a',0,'trace','lesson',
+        'trace_failed',2,'{}',44,'2026-12-01','2026-12-01',1);
+      INSERT INTO study_mistakes (user_id,stage_id,lesson_id,question_id,question,failures,first_error_at,last_error_at)
+        VALUES (99,'hiragana','h01','trace:a','{}',1,'2026-12-01','2026-12-01');
+    `)
+    prior.sqlite.prepare('INSERT INTO study_attempt_sessions VALUES (99,?,?,?)').run('lesson:hiragana:h01', 18, priorSession)
+  } finally {
+    prior.sqlite.close()
+  }
+
+  const updated = await createApp({ dataDir })
+  try {
+    const store = createDb(dataDir)
+    try {
+      assert.deepEqual(store.sqlite.prepare('SELECT version FROM app_migrations ORDER BY version').pluck().all(), [1, 2, 3, 4, 5])
+      assert.deepEqual(store.sqlite.prepare('SELECT outcome,round,score,immediate_retry,error_reason FROM study_attempt_events').get(),
+        { outcome: 'trace_failed', round: 2, score: 44, immediate_retry: 1, error_reason: null })
+      assert.deepEqual(store.sqlite.prepare('SELECT failures,last_error_reason FROM study_mistakes').get(),
+        { failures: 1, last_error_reason: null })
+      assert.deepEqual(store.sqlite.prepare('SELECT revision,session FROM study_attempt_sessions').get(),
+        { revision: 18, session: priorSession })
+      assert.equal(store.sqlite.pragma('quick_check', { simple: true }), 'ok')
+    } finally {
+      store.sqlite.close()
+    }
+  } finally {
+    await updated.close()
+  }
+})
+
 test('warmup and handwriting attempts persist with their own source and keep new lesson scores intact', async t => {
   const dataDir = await mkdtemp(join(tmpdir(), 'hiyori-study-sources-'))
   t.after(() => rm(dataDir, { recursive: true, force: true }))
@@ -165,6 +215,117 @@ test('warmup and handwriting attempts persist with their own source and keep new
         { source: 'warmup', round: 0, immediate_retry: 0 },
         { source: 'lesson', round: 0, immediate_retry: 0 },
         { source: 'lesson', round: 0, immediate_retry: 1 },
+      ])
+    } finally {
+      db.sqlite.close()
+    }
+  } finally {
+    await app.close()
+  }
+})
+
+test('graded retry checkpoints, drafts and history survive device changes without duplicating mistakes', async t => {
+  const dataDir = await mkdtemp(join(tmpdir(), 'hiyori-graded-study-'))
+  t.after(() => rm(dataDir, { recursive: true, force: true }))
+  const app = await createApp({ dataDir })
+  try {
+    const registration = await app.inject({ method: 'POST', url: '/api/auth/register',
+      payload: { username: 'graded_learner', password: 'study-test-password', nickname: '重试' } })
+    assert.equal(registration.statusCode, 201)
+    const firstDevice = { cookie: registration.headers['set-cookie'].split(';')[0] }
+    const login = await app.inject({ method: 'POST', url: '/api/auth/login',
+      payload: { username: 'graded_learner', password: 'study-test-password' } })
+    assert.equal(login.statusCode, 200, login.body)
+    const secondDevice = { cookie: login.headers['set-cookie'].split(';')[0] }
+    const scope = 'lesson:hiragana:h01'
+    const endpoint = '/api/study/session'
+    const base = { stageId: 'hiragana', lessonId: 'h01', version: 0 }
+    const input = { ...base, id: 'input:home:1', kind: 'input', key: 'home', knowledgeIds: ['word/home'] }
+    const trace = { ...base, id: 'trace:e:1', kind: 'trace', key: 'e', knowledgeIds: ['e'] }
+    const run = newRun([input, { ...input, id: 'input:home:2' }, trace], 'lesson')
+    let revision = 0
+    const request = (method, url, payload, headers = firstDevice) => app.inject({ method, url, headers, payload })
+    const draft = (typed, draftVersion, override = {}, headers) => request('PATCH', endpoint + '/draft',
+      { scope, id: run.id, cursor: run.cursor, revision, typed, draftVersion, ...override }, headers)
+    const snapshot = async () => {
+      const response = await request('GET', endpoint + '?scope=' + scope, undefined, secondDevice)
+      assert.equal(response.statusCode, 200, response.body)
+      assert.equal(response.json().revision, revision)
+      return response.json().session
+    }
+    const write = (mutationId, event, override = {}, headers) => request('PUT', endpoint,
+      { scope, revision, mutationId, session: run, event, complete: run.finished, ...override }, headers)
+    const save = async (mutationId, event, headers) => {
+      const response = await write(mutationId, event, {}, headers)
+      assert.equal(response.statusCode, 200, response.body)
+      revision = response.json().revision
+    }
+
+    await save('start')
+    const firstDraft = await draft('i', 1700000000001)
+    assert.equal(firstDraft.statusCode, 204, firstDraft.body)
+    assert.equal((await draft('out-of-order', 1700000000000)).statusCode, 204)
+    assert.equal((await draft('old revision', 1700000000002, { revision: 0 }, secondDevice)).statusCode, 204)
+    assert.equal((await draft('too long'.repeat(17), 1700000000002)).statusCode, 400)
+    assert.equal((await snapshot()).typed, 'i')
+    run.typed = 'ix'
+    const soft = recordOutcome(run, 'retry_available', { answer: 'ix', expected: 'ie', reason: 'spelling' })
+    await save('soft', soft)
+    assert.equal((await write('soft', soft, { revision: revision - 1 }, secondDevice)).json().revision, revision)
+    assert.equal((await write('repeat-soft', soft, {}, secondDevice)).json().error, 'invalid_study_retry')
+    assert.equal((await write('reset-soft', undefined, { session: { ...run, inputRetried: undefined, inputRetryReason: undefined } }, secondDevice)).json().error, 'invalid_study_retry')
+    assert.equal((await draft('ie', 1700000000003, {}, secondDevice)).statusCode, 204)
+    const restored = await snapshot()
+    assert.equal(restored.typed, 'ie')
+    assert.equal(restored.inputRetryReason, 'spelling')
+    assert.equal(restored.inputRetried, true)
+    assert.equal((await request('GET', '/api/study/mistakes')).json().total, 0)
+
+    Object.assign(run, restored)
+    const corrected = recordOutcome(run, 'acceptable', { answer: 'ie', expected: 'ie' })
+    assert.equal(corrected.immediateRetry, true)
+    await save('corrected', corrected, secondDevice)
+    assert.equal((await draft('after-answer', 1700000000004)).statusCode, 204)
+    assert.equal((await snapshot()).typed, 'ie')
+    assert.equal((await request('GET', '/api/study/mistakes')).json().total, 0)
+
+    nextQuestion(run)
+    await save('next-input')
+    const anotherSoft = recordOutcome(run, 'retry_available', { answer: 'e', expected: 'ie', reason: 'missing_character' })
+    await save('another-soft', anotherSoft)
+    const wrongAnswer = recordOutcome(run, 'incorrect', { answer: 'lei', expected: 'ie', reason: 'spelling' })
+    await save('wrong-answer', wrongAnswer)
+    assert.equal((await write('wrong-answer', wrongAnswer, { revision: revision - 1 })).json().revision, revision)
+    assert.equal((await snapshot()).reappearanceCandidates[0].wrongChoice, 'lei')
+    const spelling = (await request('GET', '/api/study/mistakes')).json().items[0]
+    assert.equal(spelling.errors, 1)
+    assert.equal(spelling.lastAnswer, 'lei')
+    assert.equal(spelling.lastErrorReason, 'spelling')
+
+    nextQuestion(run)
+    await save('next-trace')
+    const traceRetry = recordOutcome(run, 'retry_available', { score: 59, reason: 'trace_coverage' })
+    await save('trace-retry', traceRetry)
+    assert.equal((await snapshot()).failedTrace, 1)
+    assert.equal((await request('GET', '/api/study/mistakes?kind=trace')).json().total, 0)
+    const traceFailure = recordOutcome(run, 'incorrect', { score: 63, reason: 'trace_similarity' })
+    await save('trace-failure', traceFailure)
+    const traceMistake = (await request('GET', '/api/study/mistakes?kind=trace')).json().items[0]
+    assert.equal(traceMistake.failures, 1)
+    assert.equal(traceMistake.lastErrorReason, 'trace_similarity')
+    assert.deepEqual((await request('GET', '/api/progress')).json().knowledgeByStage.hiragana, ['e'])
+    nextQuestion(run)
+    await save('finish')
+    const db = createDb(dataDir)
+    try {
+      assert.deepEqual(db.sqlite.prepare(`SELECT outcome,immediate_retry AS retried,error_reason AS reason
+        FROM study_attempt_events WHERE attempt_id=? ORDER BY id`).all(run.id), [
+        { outcome: 'retry_available', retried: 0, reason: 'spelling' },
+        { outcome: 'acceptable', retried: 1, reason: null },
+        { outcome: 'retry_available', retried: 0, reason: 'missing_character' },
+        { outcome: 'incorrect', retried: 1, reason: 'spelling' },
+        { outcome: 'retry_available', retried: 0, reason: 'trace_coverage' },
+        { outcome: 'incorrect', retried: 1, reason: 'trace_similarity' },
       ])
     } finally {
       db.sqlite.close()

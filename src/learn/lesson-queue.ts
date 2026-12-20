@@ -1,7 +1,14 @@
 import type { Course, Lesson } from '../shared/course'
-import { knowledgeBeforeLesson, leadingReviews, matchesReview, validWarmupQuestion } from '../shared/review'
+import { knowledgeBeforeLesson, leadingReviews, matchesReview, validReviewQuestion, validWarmupQuestion } from '../shared/review'
 import type { StudyQuestion } from '../shared/study'
 import { api } from './api'
+
+export function adaptReappearance(question: StudyQuestion, wrongChoice: string | undefined, course: Course, known: ReadonlySet<string>) {
+  if ((question.kind !== 'listen' && question.kind !== 'read') || !question.target || !wrongChoice ||
+    question.target === wrongChoice || !question.options?.includes(wrongChoice) || question.options.length < 3) return question
+  const variant = { ...question, options: question.options.filter(key => key === question.target || key === wrongChoice) }
+  return validReviewQuestion(variant, course, known) ? variant : question
+}
 
 export async function addLessonWarmup(
   questions: StudyQuestion[], course: Course, lesson: Lesson, stageId: string, known: string[],

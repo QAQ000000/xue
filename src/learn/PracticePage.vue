@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
 import type { Course } from '../shared/course'
-import type { MistakeStatus, StudyKind, StudyMistake, StudyQuestion } from '../shared/study'
+import type { MistakeStatus, StudyErrorReason, StudyKind, StudyMistake, StudyQuestion } from '../shared/study'
 import { api, type Grade } from './api'
 
 const props = defineProps<{ user: boolean; grades: Grade[]; questions: StudyQuestion[]; resume: boolean }>()
@@ -18,6 +18,12 @@ type MistakeList = {
 const kinds: Partial<Record<StudyKind, string>> = {
   trace: '手写描摹', listen: '听音选字', read: '看字选读音',
   input: '罗马字拼写', beat: '单词拼读', pair: '假名配对',
+}
+const reasons: Partial<Record<StudyErrorReason, string>> = {
+  glyph_confusion: '字形混淆', sound_confusion: '发音混淆', pair_mismatch: '配对错误',
+  missing_character: '漏输字符', extra_character: '多输字符', character_order: '字符顺序',
+  voicing: '清浊音或半浊音', long_vowel: '长音', gemination: '促音', contracted_sound: '拗音',
+  trace_coverage: '描写覆盖不足', trace_similarity: '描写相似度不足',
 }
 const statuses: { value: MistakeStatus; name: string }[] = [
   { value: 'pending', name: '待复习' },
@@ -119,6 +125,7 @@ function displayKey(key: string) {
 function displayAnswer(answer: string) {
   const item = detail.value?.question
   if (item?.kind === 'input' || (item?.kind === 'pair' && item.target)) return answer
+  if (item?.kind === 'read') return detailCourse.value?.kana[answer]?.[1] ?? answer
   return answer.split('→').map(displayKey).join(' → ')
 }
 function startBatch() {
@@ -141,8 +148,9 @@ function entryKey(item: StudyMistake) {
         <p v-if="detail.question.prompt">{{ detail.question.prompt }}</p>
         <dl>
           <dt>相关知识点</dt><dd lang="ja">{{ detail.question.knowledgeIds.map(displayKey).join('、') }}</dd>
-          <template v-if="detail.expected"><dt>正确答案</dt><dd lang="ja">{{ displayAnswer(detail.expected) }}</dd></template>
+          <template v-if="detail.expected"><dt>正确答案</dt><dd lang="ja">{{ detail.question.kind === 'read' ? detail.expected : displayAnswer(detail.expected) }}</dd></template>
           <template v-if="detail.lastAnswer"><dt>最近错误作答</dt><dd lang="ja">{{ displayAnswer(detail.lastAnswer) }}</dd></template>
+          <template v-if="detail.lastErrorReason && reasons[detail.lastErrorReason]"><dt>最近错误类型</dt><dd>{{ reasons[detail.lastErrorReason] }}</dd></template>
           <dt>错题记录</dt><dd>答错 {{ detail.errors }} · 描写未通过 {{ detail.failures }} · 提示 {{ detail.hints }} · 查看答案 {{ detail.reveals }} · 跳过 {{ detail.skips }}</dd>
           <dt>跨日独立答对</dt><dd>{{ detail.streak }} / 3</dd>
         </dl>

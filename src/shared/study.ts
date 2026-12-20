@@ -1,7 +1,16 @@
 export type StudyKind = 'trace' | 'word' | 'sentence' | 'listen' | 'read' | 'beat' | 'pair' | 'input'
 export type StudySource = 'lesson' | 'mistakes' | 'weakness'
 export type StudyPlacement = 'warmup' | 'reappearance'
-export type StudyOutcome = 'introduced' | 'correct' | 'incorrect' | 'hint' | 'hint_correct' | 'hint_incorrect' | 'revealed' | 'skipped' | 'trace_failed'
+export type StudyOutcome = 'introduced' | 'correct' | 'acceptable' | 'retry_available' | 'incorrect' | 'hint' | 'hint_correct' | 'hint_incorrect' | 'revealed' | 'skipped' | 'trace_failed'
+export const studyErrorReasons = [
+  'choice_wrong', 'glyph_confusion', 'sound_confusion', 'pair_mismatch', 'spelling', 'missing_character',
+  'extra_character', 'character_order', 'voicing', 'long_vowel', 'gemination', 'contracted_sound',
+  'trace_coverage', 'trace_similarity', 'reveal', 'skip',
+] as const
+export type StudyErrorReason = typeof studyErrorReasons[number]
+export function isCorrectOutcome(outcome: StudyOutcome) {
+  return outcome === 'correct' || outcome === 'acceptable'
+}
 export interface StudyQuestion {
   id: string
   stageId: string
@@ -17,6 +26,7 @@ export interface StudyQuestion {
   keys?: string[]
   supplement?: boolean
   placement?: StudyPlacement
+  strictRomaji?: boolean
 }
 export interface StudyEvent {
   question: StudyQuestion
@@ -26,6 +36,7 @@ export interface StudyEvent {
   expected?: string
   score?: number
   immediateRetry?: boolean
+  reason?: StudyErrorReason
   instanceId: string
 }
 export interface StudyStats {
@@ -34,6 +45,10 @@ export interface StudyStats {
   hints: number
   retryCorrect: number
   reappearanceCorrect?: number
+  immediateRetryCorrect?: number
+  // New runs replace the completed pair activity in accuracy with its assessed items.
+  pairActivities?: number
+  pairAssessed?: number
   legacyAssisted?: number
   revealed: number
   skipped: number
@@ -61,4 +76,5 @@ export interface StudyMistake {
   lastReviewedAt?: string | null
   status: MistakeStatus
   streak: number
+  lastErrorReason?: StudyErrorReason | null
 }
