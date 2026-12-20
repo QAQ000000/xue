@@ -680,6 +680,10 @@ onMounted(() => {
 .study-tools { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 10px; margin-top: 8px; }
 .study-tools button { min-height: 44px; }
 .study-feedback { display: grid; gap: 4px; overflow-wrap: anywhere; justify-items: center; }
+.big.reading-glyph {
+  font-family: "BIZ UDPGothic", "Hiragino Kaku Gothic ProN", "Noto Sans JP", "Noto Sans CJK JP", Meiryo, sans-serif;
+  font-weight: 400;
+}
 .study-feedback.needs-review { background: #fff0d9; color: #804619; }
 .option.excluded {
   flex-direction: column;
@@ -777,7 +781,7 @@ onMounted(() => {
             <template v-else-if="quiz">
               <h1>{{ quiz.kind === 'listen' ? '听音选字' : quiz.kind === 'read' ? '看字选读音' : quiz.prompt }}</h1>
               <button v-if="quiz.kind === 'listen'" class="soft listen" type="button" @click="speakKana(quiz.target)"><Icon name="sound"/> 播放读音</button>
-              <div v-else-if="quiz.kind === 'read'" class="big" lang="ja">{{ glyph(quiz.target) }}</div>
+              <div v-else-if="quiz.kind === 'read'" class="big reading-glyph" lang="ja">{{ glyph(quiz.target) }}</div>
               <button v-else-if="quiz.word && currentWord" class="big" type="button" lang="ja" @click="speakWord(quiz.word)">{{ currentWord.display }}</button>
               <div class="center">
                 <button
