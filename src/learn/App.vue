@@ -463,25 +463,27 @@ async function start(id: string, supplement = false) {
     const data = version === latest.version ? latest : await api<Course>('/api/courses/' + stageId.value + '?version=' + version)
     const active = data.lessons.find(entry => entry.id === id)
     if (!active) throw new ApiError(404, 'lesson_not_found')
+    const isSupplement = resume?.supplement ?? previous?.session?.supplement ?? supplement
+    const replay = !isSupplement && Boolean(previous?.completed || saved.session?.finished)
     let next: StudyRun
     let legacyEvent: StudyEvent | undefined
-    if (resume) next = restoreStudyRun(resume)
+    if (resume) next = restoreStudyRun(resume, replay)
     else if (previous?.session?.steps?.length) {
-      next = restoreLegacy(previous.session, stageId.value, id, version)
+      next = restoreLegacy(previous.session, stageId.value, id, version, replay)
       legacyEvent = next.feedback ?? undefined
       if (legacyEvent) legacyEvent.expected = expectedAnswer(legacyEvent.question, data)?.slice(0, 512)
     } else {
       const steps = supplement ? supplementSteps(data, active, known.value) : buildSteps(data, active, known.value)
       const originals = studyQuestions(steps, stageId.value, id, version)
-      const queue = supplement || previous?.completed ? originals : await addLessonWarmup(originals, data, active, stageId.value, known.value)
-      next = newRun(queue, 'lesson', supplement)
+      const queue = supplement || replay ? originals : await addLessonWarmup(originals, data, active, stageId.value, known.value)
+      next = newRun(queue, 'lesson', { supplement, replay })
     }
     if (!next.queue.length) return
     courseVersions.value[stageId.value + '/' + version] = data
     studyScope.value = scope
     studyRevision.value = saved.revision
     lesson.value = active
-    if (resume?.format === 2) run.value = next
+    if (next === resume) run.value = next
     else await persist(next, legacyEvent, !resume)
     if (next.finished) await loadProfile()
     else if (!activeLessons.value.includes(stageId.value + '/' + id)) activeLessons.value.push(stageId.value + '/' + id)

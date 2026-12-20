@@ -454,8 +454,16 @@ async function checkLegacyRound(browser, base) {
     const { items } = await (await page.request.get(base + '/api/study/mistakes')).json()
     assert.equal(items.find(item => item.question.id === question.id).errors, 1)
     await page.reload()
-    await page.getByRole('button', { name: '再练一次', exact: true }).waitFor()
+    await page.getByRole('button', { name: '再练一次', exact: true }).click()
     assert.equal(await page.evaluate(() => window.startedSounds), 0)
+    await page.locator('.lesson-progress').waitFor()
+    await continueLesson(page, { failFirstChoice: true })
+    const replay = await savedRun(page, false, 'h01')
+    assert.ok(replay.finished)
+    assert.equal(replay.stats.firstWrong, 1)
+    assert.equal(replay.reappearanceLimit, 0)
+    assert.equal(replay.reappearances, 0)
+    assert.equal(replay.queue.length, replay.total)
   } finally {
     await page.close()
   }

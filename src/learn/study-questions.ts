@@ -17,7 +17,7 @@ export function studyQuestions(steps: Step[], stageId: string, lessonId: string,
   })
 }
 
-export function restoreLegacy(legacy: Attempt, stageId: string, lessonId: string, version: number) {
+export function restoreLegacy(legacy: Attempt, stageId: string, lessonId: string, version: number, replay = false) {
   const original = legacy.steps.filter(step => !('retry' in step && step.retry))
   const questions = studyQuestions(original, stageId, lessonId, version)
   const remainingRetries = legacy.steps.slice(Math.max(original.length, legacy.index)).flatMap(step => {
@@ -25,7 +25,7 @@ export function restoreLegacy(legacy: Attempt, stageId: string, lessonId: string
     const match = questions.find(item => item.kind === step.kind && item.target === step.target && item.word === step.word)
     return match ? [match] : []
   })
-  const fresh = newRun(questions, 'lesson', legacy.supplement)
+  const fresh = newRun(questions, 'lesson', { supplement: legacy.supplement })
   const run = restoreStudyRun({
     ...fresh,
     format: undefined,
@@ -38,7 +38,7 @@ export function restoreLegacy(legacy: Attempt, stageId: string, lessonId: string
     // The previous format only stored aggregate assisted scores, so no past outcomes are inferred.
     stats: { ...fresh.stats, firstCorrect: legacy.independent, assessed: legacy.independent + legacy.assisted,
       legacyAssisted: legacy.assisted },
-  })
+  }, replay)
   if (!run.finished && legacy.selected) {
     const current = run.queue[run.cursor]
     if (current?.target && current.options?.includes(legacy.selected)) {

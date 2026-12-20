@@ -236,6 +236,30 @@ function legacyRun(queue, overrides = {}) {
   return { ...old, nextQueue: [], round: 0, transition: false, ...overrides }
 }
 
+test('replaying a completed lesson records mistakes and ends after its originals', () => {
+  const originals = exercises(10)
+  const run = newRun(originals, 'lesson', { replay: true })
+  while (!run.finished) answer(run, 'incorrect')
+  assert.equal(run.queue.length, originals.length)
+  assert.equal(run.reappearanceLimit, 0)
+  assert.equal(run.stats.firstWrong, originals.length)
+  assert.equal(run.stats.pending, originals.length)
+})
+
+test('a replay already in progress keeps its feedback and clears future reappearance candidates', () => {
+  const run = newRun(exercises(10), 'lesson')
+  recordOutcome(run, 'incorrect')
+  const replay = restoreStudyRun(copy(run), true)
+  assert.equal(replay.cursor, run.cursor)
+  assert.deepEqual(replay.feedback, run.feedback)
+  assert.deepEqual(replay.pendingIds, run.pendingIds)
+  assert.equal(replay.reappearanceLimit, 0)
+  assert.deepEqual(replay.reappearanceCandidates, [])
+  nextQuestion(replay)
+  while (!replay.finished) answer(replay, 'correct')
+  assert.equal(replay.queue.length, replay.total)
+})
+
 test('a v1 original queue keeps its feedback and does not recalculate first-pass results', () => {
   const questions = exercises(10)
   const legacy = legacyRun(questions, {

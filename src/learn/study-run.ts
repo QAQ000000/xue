@@ -48,20 +48,23 @@ function clearedAnswer() {
   return { hint: false, typed: '', matched: [], pairChoice: '', failedTrace: 0, lastTraceScore: undefined, feedback: null }
 }
 
-export function newRun(queue: StudyQuestion[], source: StudySource, supplement?: boolean): StudyRun {
+export function newRun(queue: StudyQuestion[], source: StudySource, { supplement, replay = false }: { supplement?: boolean; replay?: boolean } = {}): StudyRun {
   return {
     format: 2, id: mutationToken(), source, queue: [...queue], total: queue.length, cursor: 0,
     exercisesCompleted: 0, reappearances: 0, reappearanceCandidates: [],
-    reappearanceLimit: source === 'lesson' ? Math.ceil(queue.filter(isOriginalExercise).length * reappearanceRatio) : 0,
+    reappearanceLimit: source === 'lesson' && !replay ? Math.ceil(queue.filter(isOriginalExercise).length * reappearanceRatio) : 0,
     finished: !queue.length, supplement, stats: { firstCorrect: 0, firstWrong: 0, hints: 0, retryCorrect: 0, reappearanceCorrect: 0, revealed: 0, skipped: 0, assessed: 0, pending: 0 },
     pendingIds: [], ...clearedAnswer(),
   }
 }
 
-export function restoreStudyRun(saved: SavedStudyRun): StudyRun {
-  if (saved.format === 2) return saved
+export function restoreStudyRun(saved: SavedStudyRun, replay = false): StudyRun {
+  if (saved.format === 2) {
+    if (replay && saved.reappearanceLimit) return { ...saved, reappearanceLimit: 0, reappearanceCandidates: [] }
+    return saved
+  }
   const { format: _format, round = 0, transition, nextQueue = [], ...snapshot } = saved
-  const fresh = newRun(snapshot.queue, snapshot.source, snapshot.supplement)
+  const fresh = newRun(snapshot.queue, snapshot.source, { supplement: snapshot.supplement, replay })
   const run: StudyRun = {
     ...fresh, ...snapshot, queue: fresh.queue, cursor: snapshot.cursor ?? 0, pendingIds: [...(snapshot.pendingIds ?? [])],
     pendingQuestions: [...(snapshot.pendingQuestions ?? [])], stats: { ...snapshot.stats },
