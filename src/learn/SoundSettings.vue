@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import Icon from './Icon.vue'
 import type { SoundSettings } from './use-study-sounds'
 
 const props = defineProps<{ settings: SoundSettings; autoPronounce: boolean; busy: boolean }>()
@@ -35,8 +36,8 @@ function change(key: keyof SoundSettings, value: boolean | number) {
           <output aria-hidden="true">{{ settings.volume }}%</output>
         </label>
       </div>
-      <a href="/sound-credits.txt" class="credits">音效来源</a>
     </div>
+    <RouterLink class="card settings-link" :to="{ name: 'about' }">关于日和 <Icon name="arrow"/></RouterLink>
   </section>
 </template>
 
@@ -52,5 +53,4 @@ function change(key: keyof SoundSettings, value: boolean | number) {
 .setting-row input:disabled { opacity: .5; cursor: default; }
 .volume input { flex: 1; min-width: 0; }
 .volume output { min-width: 3em; text-align: end; }
-.credits { display: inline-block; margin-top: 12px; font-size: 13px; color: var(--muted); }
 </style>

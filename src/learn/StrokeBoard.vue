@@ -106,5 +106,4 @@ onBeforeUnmount(stop)
     <button class="soft" type="button" :disabled="disabled || !strokes.length" @click="undo">撤一笔</button>
     <button class="soft" type="button" :disabled="disabled" @click="clear">重写</button>
   </div>
-  <div class="credit"><small>字形与笔顺取自 <a href="https://github.com/KanjiVG/kanjivg/releases/tag/r20260714">KanjiVG</a> © Ulrich Apel<br>提取笔画路径并调整线宽与动画，改编数据按 <a href="https://creativecommons.org/licenses/by-sa/3.0/">CC BY-SA 3.0</a> 共享。</small></div>
 </template>

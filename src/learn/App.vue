@@ -20,12 +20,16 @@ import PracticePage from './PracticePage.vue'
 import { usePronunciation } from './use-pronunciation'
 import { useStudySounds } from './use-study-sounds'
 import SoundSettings from './SoundSettings.vue'
+import AboutPage from './AboutPage.vue'
 import StudyResult from './StudyResult.vue'
 import { useStudyTime } from './use-study-time'
 import { useInputDraft } from './use-input-draft'
 
-type Tab = 'home' | 'chart' | 'practice' | 'profile' | 'settings'
-const routes: Record<Tab, string> = { home: '/', chart: '/chart', practice: '/practice', profile: '/profile', settings: '/settings' }
+const routes = {
+  home: '/', chart: '/chart', practice: '/practice', profile: '/profile', settings: '/settings',
+  about: '/settings/about', licenses: '/settings/about/licenses',
+} as const
+type Tab = keyof typeof routes
 const router = inject(routerKey, undefined)
 function tabFor(path?: string): Tab {
   return (Object.keys(routes) as Tab[]).find(page => routes[page] === path) ?? 'home'
@@ -37,6 +41,7 @@ const tabs = [
   { page: 'profile', icon: 'user', label: '我的' },
 ] as const
 const tab = ref<Tab>(tabFor(router?.currentRoute.value.path))
+const activeTab = computed(() => routes[tab.value].startsWith(routes.settings) ? 'profile' : tab.value)
 const user = ref<User | null>(null)
 const progress = ref<Progress>({ lessons: [], knowledgeByStage: {} })
 const grades = ref<Grade[]>([])
@@ -794,7 +799,7 @@ onBeforeUnmount(clearWrongPair)
     <header v-if="!result"><div class="wrap">
       <button class="brand" type="button" aria-label="日和首页" @click="go('home')"><svg aria-hidden="true"><use href="#dog"/></svg>日和</button>
       <nav aria-label="主导航">
-        <button v-for="entry in tabs" :key="entry.page" :class="{ active: tab === entry.page || (tab === 'settings' && entry.page === 'profile') }" :aria-current="tab === entry.page ? 'page' : undefined" :data-study-click="entry.page !== tab || run ? '' : undefined" type="button" @click="go(entry.page)"><Icon :name="entry.icon"/>{{ entry.label }}</button>
+        <button v-for="entry in tabs" :key="entry.page" :class="{ active: activeTab === entry.page }" :aria-current="tab === entry.page ? 'page' : undefined" :data-study-click="entry.page !== tab || run ? '' : undefined" type="button" @click="go(entry.page)"><Icon :name="entry.icon"/>{{ entry.label }}</button>
       </nav>
       <div id="days"><Icon name="fire"/>{{ user?.streak ?? 0 }} 天</div>
     </div></header>
@@ -937,6 +942,8 @@ onBeforeUnmount(clearWrongPair)
       <PracticePage v-else-if="tab === 'practice'" :user="!!user" :grades="grades" :questions="weaknessQuestions" :resume="resumePractice" @start="startPractice" @resume="startPractice('weakness')" @home="go('home')"/>
 
       <SoundSettings v-else-if="tab === 'settings'" :settings="soundSettings" :auto-pronounce="autoPronounce" :busy="busy" @change="sounds.update" @pronunciation="togglePronunciation" @back="go('profile')"/>
+
+      <AboutPage v-else-if="tab === 'about' || tab === 'licenses'" :licenses="tab === 'licenses'"/>
 
       <section v-else class="mobilePage">
         <div v-if="user" class="card account">

@@ -12,6 +12,8 @@ const router = createRouter({
     { path: '/practice', name: 'practice', component: LearnApp },
     { path: '/profile', name: 'profile', component: LearnApp },
     { path: '/settings', name: 'settings', component: LearnApp },
+    { path: '/settings/about', name: 'about', component: LearnApp },
+    { path: '/settings/about/licenses', name: 'licenses', component: LearnApp },
     { path: '/admin', name: 'admin-courses', component: admin },
     { path: '/admin/users', name: 'admin-users', component: admin },
     { path: '/:pathMatch(.*)*', redirect: '/' },

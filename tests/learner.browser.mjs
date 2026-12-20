@@ -988,10 +988,47 @@ async function importUpdate(app) {
   assert.equal(imported.json().version, 1)
 }
 
+async function checkGuestLicenses(browser, base) {
+  const context = await browser.newContext({ viewport: { width: 320, height: 720 }, isMobile: true, hasTouch: true })
+  try {
+    const page = await context.newPage()
+    await page.goto(base + '/profile')
+    await page.getByRole('heading', { name: '登录日和' }).waitFor()
+    await page.getByRole('button', { name: '设置', exact: true }).tap()
+    await page.getByRole('link', { name: '关于日和', exact: true }).tap()
+    await page.waitForURL('**/settings/about')
+    await page.getByRole('heading', { name: '日和', exact: true }).waitFor()
+    assert.match(await page.locator('.about-brand').innerText(), /v\d+\.\d+\.\d+/)
+    assert.equal(await page.locator('.about-brand use').getAttribute('href'), '#dog')
+    await page.getByRole('link', { name: '开源许可与资源致谢' }).tap()
+    await page.waitForURL('**/settings/about/licenses')
+    await page.reload()
+    await page.getByRole('heading', { name: '开源许可与资源致谢' }).waitFor()
+    const card = page.getByRole('heading', { name: '字形与笔顺' }).locator('..')
+    assert.match(await card.innerText(), /© Ulrich Apel.*\n+.*提取笔画路径并调整展示线宽和笔顺动画/s)
+    assert.equal(await card.getByRole('link', { name: 'KanjiVG r20260714' }).getAttribute('href'), 'https://github.com/KanjiVG/kanjivg/releases/tag/r20260714')
+    assert.equal(await card.getByRole('link', { name: 'CC BY-SA 3.0' }).getAttribute('href'), 'https://creativecommons.org/licenses/by-sa/3.0/')
+    assert.equal(await page.getByRole('link', { name: '音效来源' }).getAttribute('href'), '/sound-credits.txt')
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 320)
+    await page.getByRole('link', { name: '返回关于日和' }).tap()
+    await page.waitForURL('**/settings/about')
+    await page.getByRole('link', { name: '返回设置' }).tap()
+    await page.waitForURL('**/settings')
+    await page.getByRole('button', { name: '50音', exact: true }).tap()
+    await page.getByRole('button', { name: 'あ a', exact: true }).tap()
+    const dialog = page.getByRole('dialog')
+    await dialog.getByRole('button', { name: '演示笔顺' }).waitFor()
+    assert.equal(await dialog.getByRole('link', { name: /KanjiVG/ }).count(), 0)
+  } finally {
+    await context.close()
+  }
+}
+
 try {
   app = await createApp({ dataDir, adminUsername: admin.username, adminPassword: admin.password })
   const base = await app.listen({ host: '127.0.0.1', port: 0 })
   browser = await chromium.launch({ channel: process.env.HIYORI_CHROME_CHANNEL || 'chrome' })
+  await checkGuestLicenses(browser, base)
   await checkStudySounds(browser, base)
   await checkStudySounds(browser, base, devices['Pixel 7'])
   await checkStudyTimer(browser, base)
@@ -1025,6 +1062,7 @@ try {
   await page.getByRole('heading', { name: '跟着描一描' }).waitFor()
   await page.waitForFunction(() => window.utterances.length === 1 && window.utterances[0] === 'あ')
   const board = page.locator('.board svg')
+  assert.equal(await page.getByRole('link', { name: /KanjiVG/ }).count(), 0)
   const box = await board.boundingBox()
   assert.ok(box)
   await page.mouse.move(box.x + 65, box.y + 65)
