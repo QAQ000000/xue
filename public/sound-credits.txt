@@ -1,6 +1,8 @@
 日和界面音效
 
-四个 WAV 保留原始文件和自然尾音。日和在播放时调整相对音量。
+当前使用「魔法揭晓」系列原创合成音效，含点击、答对、答错和通关四段。
+
+早期版本音效来源
 
 点击 — UI Button Click by el_boss
 https://freesound.org/people/el_boss/sounds/677861/

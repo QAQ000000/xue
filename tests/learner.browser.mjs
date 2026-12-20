@@ -169,9 +169,7 @@ async function checkStudySounds(browser, base, phone) {
       }
       AudioBufferSourceNode.prototype.start = function (...args) {
         start.apply(this, args)
-        const name = this.buffer.duration > 2
-          ? (Math.round(this.buffer.duration * 10_000) === 23712 ? 'correct' : 'complete')
-          : (this.buffer.duration < .1 ? 'click' : 'incorrect')
+        const name = { 120: 'click', 480: 'correct', 410: 'incorrect', 2370: 'complete' }[Math.round(this.buffer.duration * 1000)]
         if (args[2] !== undefined) throw new Error('Study WAV playback was truncated')
         cueNames.set(this, name)
         window.studySoundEvents.push({ name, at: performance.now() })
@@ -207,7 +205,7 @@ async function checkStudySounds(browser, base, phone) {
     let timeline = await events()
     assert.deepEqual(timeline.slice(-2).map(event => event.name), ['correct', 'え'])
     assert.ok(timeline.at(-1).at - timeline.at(-2).at >= 240)
-    assert.ok(await page.evaluate(() => window.studyDuckLevels.some(level => Math.abs(level - .5 * .6 * .22) < .0001)))
+    assert.ok(await page.evaluate(() => window.studyDuckLevels.some(level => Math.abs(level - .6 * .22) < .0001)))
     await activate('继续')
     await activate('o')
     await page.waitForFunction(() => window.studySoundEvents.some(event => event.name === 'い'))

@@ -5,10 +5,10 @@ import incorrect from './sounds/incorrect.wav?url'
 import complete from './sounds/complete.wav?url'
 
 const cues = {
-  click: { url: click, volume: .25, setting: 'clicks' },
-  correct: { url: correct, volume: .5, setting: 'answers' },
-  incorrect: { url: incorrect, volume: .35, setting: 'answers' },
-  complete: { url: complete, volume: .6, setting: 'completion' },
+  click: { url: click, setting: 'clicks' },
+  correct: { url: correct, setting: 'answers' },
+  incorrect: { url: incorrect, setting: 'answers' },
+  complete: { url: complete, setting: 'completion' },
 } as const
 
 type Cue = keyof typeof cues
@@ -87,7 +87,7 @@ export function useStudySounds() {
     const gain = context.createGain()
     source.buffer = buffer
     scale = pair ? .65 : 1
-    gain.gain.value = cue.volume * prefs.volume / 100 * scale
+    gain.gain.value = prefs.volume / 100 * scale
     source.connect(gain).connect(context.destination)
     source.onended = () => {
       if (active === source) {
@@ -124,7 +124,7 @@ export function useStudySounds() {
   function adjustGain() {
     if (!activeCue || !activeGain || !context) return
     const ducking = speechActive ? .22 : 1
-    const level = cues[activeCue].volume * settings.value.volume / 100 * scale * ducking
+    const level = settings.value.volume / 100 * scale * ducking
     activeGain.gain.setTargetAtTime(level, context.currentTime, .015)
   }
 
