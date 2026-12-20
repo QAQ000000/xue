@@ -556,6 +556,7 @@ async function saveOutcome(outcome: StudyOutcome, details: Pick<StudyEvent, 'ans
     const event = recordOutcome(next, outcome, { ...details, expected: expected.value.slice(0, 512) || undefined })
     if (advanceNow) nextQuestion(next)
     await persist(next, event)
+    const incorrectCuePlayed = (outcome === 'revealed' || outcome === 'skipped') && sounds.play('incorrect')
     if (outcome === 'correct' || outcome === 'hint_correct' || outcome === 'incorrect' || outcome === 'hint_incorrect' || outcome === 'trace_failed') {
       const answerAudio = quiz.value && (autoPronounce.value || quiz.value.kind === 'listen') ? () => playFeedback(false) : undefined
       sounds.feedback(outcome === 'correct' || outcome === 'hint_correct' ? 'correct' : 'incorrect', answerAudio)
@@ -565,7 +566,7 @@ async function saveOutcome(outcome: StudyOutcome, details: Pick<StudyEvent, 'ans
       const stage = event.question.stageId
       progress.value.knowledgeByStage[stage] = [...new Set([...(progress.value.knowledgeByStage[stage] ?? []), ...event.question.knowledgeIds])]
     }
-    if (next.finished) await afterFinish()
+    if (next.finished) await afterFinish(incorrectCuePlayed)
     if (advanceNow) window.scrollTo(0, 0)
   })
 }
@@ -636,10 +637,9 @@ async function advance() {
   })
 }
 
-async function afterFinish() {
+async function afterFinish(afterIncorrect = false) {
   stopAudio()
-  sounds.stopSound()
-  sounds.play('complete')
+  sounds.complete(afterIncorrect)
   await Promise.all([
     loadProfile(),
     refreshCourse(),
@@ -823,8 +823,8 @@ onMounted(() => {
               <button v-if="quiz" class="soft" type="button" @click="playFeedback()"><Icon name="sound"/> 播放答案</button>
             </div>
             <div v-if="!feedback && !teaching" class="study-tools">
-              <button v-if="current.kind !== 'trace'" class="hint" type="button" :disabled="busy" data-study-click @click="saveOutcome('revealed')">查看答案</button>
-              <button class="hint" type="button" :disabled="busy" data-study-click @click="saveOutcome('skipped', {}, true)">跳过</button>
+              <button v-if="current.kind !== 'trace'" class="hint" type="button" :disabled="busy" @click="saveOutcome('revealed')">查看答案</button>
+              <button class="hint" type="button" :disabled="busy" @click="saveOutcome('skipped', {}, true)">跳过</button>
             </div>
             <div class="action">
               <button v-if="feedback || teaching" class="primary" type="button" :disabled="busy" :data-study-click="isLastQuestion ? undefined : ''" @click="advance">{{ isLastQuestion ? '完成' : '继续' }}</button>

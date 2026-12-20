@@ -38,6 +38,7 @@ export function useStudySounds() {
   let active: AudioBufferSourceNode | undefined
   let activeGain: GainNode | undefined
   let activeCue: Cue | undefined
+  let completionAfter: AudioBufferSourceNode | undefined
   let pendingSpeech: number | undefined
   let speechActive = false
   let scale = 1
@@ -65,6 +66,7 @@ export function useStudySounds() {
   }
 
   function stopSound() {
+    completionAfter = undefined
     active?.stop()
     active = undefined
     activeGain = undefined
@@ -104,6 +106,10 @@ export function useStudySounds() {
       }
       source.disconnect()
       gain.disconnect()
+      if (completionAfter === source) {
+        completionAfter = undefined
+        play('complete')
+      }
     }
     try {
       source.start()
@@ -125,6 +131,15 @@ export function useStudySounds() {
       if (played) pendingSpeech = window.setTimeout(pronounce, name === 'correct' ? 250 : 400)
       else pronounce()
     }
+  }
+
+  function complete(afterIncorrect = false) {
+    if (afterIncorrect && activeCue === 'incorrect' && active) {
+      completionAfter = active
+      return
+    }
+    stopSound()
+    play('complete')
   }
 
   function adjustGain() {
@@ -150,5 +165,5 @@ export function useStudySounds() {
     void context?.close().catch(() => {})
   })
 
-  return { settings, update, prime, play, feedback, cancelSpeech, stopSound, setSpeechActive }
+  return { settings, update, prime, play, feedback, complete, cancelSpeech, stopSound, setSpeechActive }
 }
