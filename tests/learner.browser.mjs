@@ -2,11 +2,12 @@ import assert from 'node:assert/strict'
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { chromium } from 'playwright'
+import { chromium, devices, webkit } from 'playwright'
 import { tsImport } from 'tsx/esm/api'
 import { ZipFile } from 'yazl'
 
 const { createApp } = await tsImport('../server/src/app.ts', import.meta.url)
+const { newRun } = await tsImport('../src/learn/study-run.ts', import.meta.url)
 const dataDir = await mkdtemp(join(tmpdir(), 'hiyori-browser-'))
 const admin = { username: 'browser-admin', password: 'isolated-browser-admin' }
 const username = `browser_${Date.now()}`
@@ -133,6 +134,120 @@ async function checkMapStates(browser, base) {
     console.log('414px map layout', { guest, fresh, inProgress, completed, needsReview })
   } finally {
     await phone.close()
+  }
+}
+
+async function checkStudySounds(browser, base, phone) {
+  const page = await browser.newPage(phone ?? { viewport: { width: 1366, height: 900 } })
+  page.setDefaultTimeout(4000)
+  inspectErrors(page)
+  const activate = name => phone ? page.getByRole('button', { name, exact: true }).tap() : page.getByRole('button', { name, exact: true }).click()
+  const events = () => page.evaluate(() => window.studySoundEvents)
+  try {
+    await page.addInitScript(() => {
+      window.studySoundEvents = []
+      window.studySoundsDecoded = 0
+      const decode = OfflineAudioContext.prototype.decodeAudioData
+      OfflineAudioContext.prototype.decodeAudioData = async function (data) {
+        const buffer = await decode.call(this, data)
+        window.studySoundsDecoded++
+        return buffer
+      }
+      const start = AudioBufferSourceNode.prototype.start
+      AudioBufferSourceNode.prototype.start = function (...args) {
+        start.apply(this, args)
+        const name = { 47: 'click', 250: 'correct', 400: 'incorrect', 2170: 'complete' }[Math.round(this.buffer.duration * 1000)]
+        window.studySoundEvents.push({ name, at: performance.now() })
+      }
+      window.SpeechSynthesisUtterance = class { constructor(text) { this.text = text } }
+      window.speechSynthesis.getVoices = () => [{ lang: 'ja-JP' }]
+      window.speechSynthesis.speak = utterance => {
+        window.studySoundEvents.push({ name: utterance.text, at: performance.now() })
+        setTimeout(() => utterance.onend?.(), 20)
+      }
+    })
+    const registration = await page.request.post(base + '/api/auth/register', { data: { username: phone ? 'sounds_mobile' : 'sounds_desktop', password, nickname: '音效回归' } })
+    assert.equal(registration.status(), 201, await registration.text())
+    const questions = ['e', 'i', 'a'].map(target => ({
+      id: `h01:read:${target}:1`, stageId: 'hiragana', lessonId: 'h01', version: 0,
+      kind: 'read', knowledgeIds: [target], target, options: [target, 'o', 'u'],
+    }))
+    const saved = await page.request.put(base + '/api/study/session', { data: {
+      scope: 'lesson:hiragana:h01', revision: 0, mutationId: 'sounds-start', session: newRun(questions, 'lesson'),
+    } })
+    assert.equal(saved.status(), 200, await saved.text())
+    await page.goto(base)
+    await page.waitForFunction(() => window.studySoundsDecoded === 4)
+    await activate('50音')
+    await activate('首页')
+    await page.waitForFunction(() => window.studySoundEvents.some(event => event.name === 'click'))
+    await activate('继续学习')
+    await page.getByRole('heading', { name: '看字选读音' }).waitFor()
+    assert.ok((await events()).every(event => event.name === 'click'))
+
+    await activate('e')
+    await page.waitForFunction(() => window.studySoundEvents.some(event => event.name === 'え'))
+    let timeline = await events()
+    assert.deepEqual(timeline.slice(-2).map(event => event.name), ['correct', 'え'])
+    assert.ok(timeline.at(-1).at - timeline.at(-2).at >= 240)
+    await activate('继续')
+    await activate('o')
+    await page.waitForFunction(() => window.studySoundEvents.some(event => event.name === 'い'))
+    timeline = await events()
+    assert.deepEqual(timeline.slice(-2).map(event => event.name), ['incorrect', 'い'])
+    assert.ok(timeline.at(-1).at - timeline.at(-2).at >= 390)
+
+    await activate('继续')
+    await activate('o')
+    await activate('继续')
+    await activate('开始巩固')
+    await activate('跳过')
+    await activate('跳过')
+    await page.getByRole('heading', { name: /已通关/ }).waitFor()
+    await page.waitForFunction(() => window.studySoundEvents.some(event => event.name === 'complete'))
+    assert.deepEqual((await events()).filter(event => event.name !== 'click').map(event => event.name), ['correct', 'え', 'incorrect', 'い', 'incorrect', 'complete'])
+
+    await page.reload()
+    await page.getByRole('button', { name: '再练一次' }).waitFor()
+    assert.deepEqual(await events(), [])
+    await activate('我的')
+    await activate('设置')
+    const master = page.getByRole('switch', { name: '界面音效' })
+    const pronunciation = page.getByRole('switch', { name: '自动播放读音' })
+    await master.uncheck()
+    await page.reload()
+    await master.waitFor()
+    assert.equal(await master.isChecked(), false)
+    assert.equal(await pronunciation.isChecked(), true)
+    assert.equal(await page.getByRole('switch', { name: '答题音效' }).count(), 0)
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+    assert.deepEqual(await events(), [])
+    console.log(`Chromium ${phone ? 'touch' : 'desktop'} sound sequencing, cancellation and settings passed`)
+  } finally {
+    await page.close()
+  }
+}
+
+async function checkWebKitSettings(base) {
+  const browser = await webkit.launch()
+  try {
+    const page = await browser.newPage(devices['iPhone 13'])
+    inspectErrors(page)
+    await page.goto(base + '/settings')
+    const master = page.getByRole('switch', { name: '界面音效' })
+    const volume = page.getByRole('slider', { name: '音效音量' })
+    assert.equal(await volume.inputValue(), '60')
+    assert.equal(await master.isChecked(), true)
+    const layout = await volume.evaluate(input => ({ width: input.getBoundingClientRect().width, fits: document.documentElement.scrollWidth <= innerWidth }))
+    assert.ok(layout.width > 80 && layout.fits)
+    await master.evaluate(input => input.click())
+    await page.reload()
+    assert.equal(await master.isChecked(), false)
+    assert.equal(await volume.count(), 0)
+    assert.equal(await page.getByRole('switch', { name: '自动播放读音' }).isChecked(), true)
+    console.log('WebKit iPhone 13 settings layout and persistence passed')
+  } finally {
+    await browser.close()
   }
 }
 
@@ -316,6 +431,9 @@ try {
   app = await createApp({ dataDir, adminUsername: admin.username, adminPassword: admin.password })
   const base = await app.listen({ host: '127.0.0.1', port: 0 })
   browser = await chromium.launch({ channel: process.env.HIYORI_CHROME_CHANNEL || 'chrome' })
+  await checkStudySounds(browser, base)
+  await checkStudySounds(browser, base, devices['Pixel 7'])
+  if (process.env.HIYORI_TEST_WEBKIT === '1') await checkWebKitSettings(base)
   await checkMapStates(browser, base)
   const desktop = await browser.newContext({ viewport: { width: 1366, height: 900 } })
   const mobile = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true })

@@ -1,0 +1,21 @@
+日和界面音效
+
+点击 — UI Button Click by el_boss
+https://freesound.org/people/el_boss/sounds/677861/
+CC0 1.0 https://creativecommons.org/publicdomain/zero/1.0/
+处理：降采样、转单声道、调整音量、尾部淡出。
+
+正确 — Sine Beep Sytlized App UI by CogFireStudios
+https://freesound.org/people/CogFireStudios/sounds/619839/
+CC0 1.0 https://creativecommons.org/publicdomain/zero/1.0/
+处理：保留开头 250 ms、尾部淡出、转 16 bit 单声道。
+
+错误 — Failure 01 by rhodesmas
+https://freesound.org/people/rhodesmas/sounds/342756/
+CC BY 4.0 https://creativecommons.org/licenses/by/4.0/
+日和改编：裁为 400 ms，减弱 8 dB，尾部淡出，转 48 kHz、16 bit 单声道。
+
+完成 — Achievement Accomplish Jingle App UI by CogFireStudios
+https://freesound.org/people/CogFireStudios/sounds/619840/
+CC0 1.0 https://creativecommons.org/publicdomain/zero/1.0/
+处理：裁去尾部静音、尾部淡出、调整音量、转 16 bit 单声道。

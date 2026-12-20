@@ -5,6 +5,7 @@ COPY package.json package-lock.json ./
 RUN npm ci
 COPY index.html vite.config.ts tsconfig*.json ./
 COPY src ./src
+COPY public ./public
 COPY server ./server
 COPY docs/stroke-data.js ./docs/stroke-data.js
 RUN npm run build && npm prune --omit=dev

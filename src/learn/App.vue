@@ -15,9 +15,11 @@ import { expectedAnswer, restoreLegacy, studyQuestions } from './study-questions
 import { mutationToken, newRun, nextQuestion, recordOutcome, shuffleQuestion, type StudyRun } from './study-run'
 import PracticePage from './PracticePage.vue'
 import { usePronunciation } from './use-pronunciation'
+import { useStudySounds } from './use-study-sounds'
+import SoundSettings from './SoundSettings.vue'
 
-type Tab = 'home' | 'chart' | 'practice' | 'profile'
-const routes: Record<Tab, string> = { home: '/', chart: '/chart', practice: '/practice', profile: '/profile' }
+type Tab = 'home' | 'chart' | 'practice' | 'profile' | 'settings'
+const routes: Record<Tab, string> = { home: '/', chart: '/chart', practice: '/practice', profile: '/profile', settings: '/settings' }
 const router = inject(routerKey, undefined)
 function tabFor(path?: string): Tab {
   return (Object.keys(routes) as Tab[]).find(page => routes[page] === path) ?? 'home'
@@ -51,10 +53,19 @@ const busy = ref(false)
 const katakana = ref(false)
 const lookup = ref<{ request: number; glyph: string; reading: string; sound?: string; trace?: string }>()
 const lookupDialog = ref<HTMLDialogElement>()
-const { audioNote, speak, stopAudio } = usePronunciation()
+const sounds = useStudySounds()
+const soundSettings = sounds.settings
+const { audioNote, speak, stopAudio, isPlaying } = usePronunciation(manual => {
+  if (manual) sounds.cancelSpeech()
+  sounds.stopSound()
+})
 const traceBoard = ref<InstanceType<typeof StrokeBoard>>()
 const written = ref(false)
-const autoPronounce = ref(true)
+const guestPronunciationKey = 'hiyori:auto-pronounce'
+function guestPronunciation() {
+  try { return localStorage.getItem(guestPronunciationKey) !== 'off' } catch { return true }
+}
+const autoPronounce = ref(guestPronunciation())
 const pending = ref<Record<string, number>>({})
 const activeLessons = ref<string[]>([])
 const resumePractice = ref(false)
@@ -309,32 +320,32 @@ function playCurrent(manual = false) {
   if (!item || run.value?.transition || (!manual && (feedback.value || (item.kind !== 'listen' && !autoPronounce.value)))) return
   if (item.kind === 'trace') {
     const value = glyph(item.key)
-    if (hasStandalonePronunciation(value)) speakKana(item.key)
+    if (hasStandalonePronunciation(value)) speakKana(item.key, manual)
     else {
       const data = activeCourse.value
       const id = question.value?.lessonId
       const context = data?.lessons.find(item => item.id === id)?.activities.find(item =>
         item.type === 'word' && data.words[item.word]?.reading.includes(value) && (run.value?.source === 'lesson' || progress.value.knowledgeByStage[question.value!.stageId]?.includes('word/' + item.word)))
-      if (context?.type === 'word') speakWord(context.word)
+      if (context?.type === 'word') speakWord(context.word, manual)
       else if (manual) audioNote.value = '这个字形在词中练读。'
     }
-  } else if (item.kind === 'word' || item.kind === 'input') speakWord(item.key)
+  } else if (item.kind === 'word' || item.kind === 'input') speakWord(item.key, manual)
   else if (item.kind === 'sentence' && currentSentence.value?.type === 'sentence') {
-    void speak(currentSentence.value.text, activeCourse.value?.assets['sentence/' + item.key])
+    void speak(currentSentence.value.text, activeCourse.value?.assets['sentence/' + item.key], manual)
   }
-  else if (item.kind === 'beat' && item.word) speakWord(item.word)
-  else if (item.kind === 'listen' || (manual && item.kind === 'read' && feedback.value)) speakKana(item.target)
+  else if (item.kind === 'beat' && item.word) speakWord(item.word, manual)
+  else if (item.kind === 'listen' || (manual && item.kind === 'read' && feedback.value)) speakKana(item.target, manual)
 }
 
 function glyph(key: string) { return activeCourse.value?.kana[key]?.[0] ?? key }
 function reading(key: string) { return activeCourse.value?.kana[key]?.[1] ?? key }
-function speakKana(key: string) {
+function speakKana(key: string, manual = true) {
   const value = glyph(key)
-  if (hasStandalonePronunciation(value)) void speak(value, activeCourse.value?.assets[`sound/${key}`])
+  if (hasStandalonePronunciation(value)) void speak(value, activeCourse.value?.assets[`sound/${key}`], manual)
 }
-function speakWord(key: string) {
+function speakWord(key: string, manual = true) {
   const word = activeCourse.value?.words[key]
-  if (word) void speak(word.reading, activeCourse.value?.assets[`word/${key}`])
+  if (word) void speak(word.reading, activeCourse.value?.assets[`word/${key}`], manual)
 }
 function lookupSound() {
   const card = lookup.value
@@ -374,6 +385,7 @@ watch(traceAsset, asset => { void loadTrace(asset) })
 watch(lookupAsset, asset => { void loadTrace(asset) })
 
 function showTab(page: Tab) {
+  sounds.cancelSpeech()
   stopAudio()
   lookupDialog.value?.close()
   tab.value = page
@@ -383,6 +395,13 @@ function showTab(page: Tab) {
   if (page === 'practice') void Promise.all([loadPracticeData(), reloadStudyOverview()]).catch(cause => { error.value = describeError(cause) })
   if (page === 'home') void reloadStudyOverview().catch(cause => { error.value = describeError(cause) })
   window.scrollTo(0, 0)
+}
+
+function playClick(event: MouseEvent) {
+  sounds.prime()
+  if (event.target instanceof Element && event.target.closest('button[data-study-click]:enabled')) {
+    sounds.play('click', isPlaying())
+  }
 }
 
 function go(page: Tab) {
@@ -460,6 +479,11 @@ async function reviewLesson() {
 }
 
 async function togglePronunciation() {
+  if (!user.value) {
+    autoPronounce.value = !autoPronounce.value
+    try { localStorage.setItem(guestPronunciationKey, autoPronounce.value ? 'on' : 'off') } catch { /* Storage may be unavailable. */ }
+    return
+  }
   await perform(async () => {
     const preference = await api<{ autoPronounce: boolean }>('/api/study/preferences', 'PATCH', { autoPronounce: !autoPronounce.value })
     autoPronounce.value = preference.autoPronounce
@@ -486,6 +510,7 @@ async function logout() {
   await perform(async () => {
     await api('/api/auth/logout', 'POST')
     user.value = null
+    autoPronounce.value = guestPronunciation()
     progress.value = { lessons: [], knowledgeByStage: {} }
     pending.value = {}
     activeLessons.value = []
@@ -498,11 +523,16 @@ function copyRun() { return JSON.parse(JSON.stringify(run.value)) as StudyRun }
 
 async function saveOutcome(outcome: StudyOutcome, details: Pick<StudyEvent, 'answer' | 'score'> = {}, advanceNow = false) {
   if (busy.value || !run.value || !question.value || run.value.feedback || run.value.transition) return
+  if (advanceNow || outcome === 'revealed') sounds.cancelSpeech()
   await perform(async () => {
     const next = copyRun()
     const event = recordOutcome(next, outcome, { ...details, expected: expected.value.slice(0, 512) || undefined })
     if (advanceNow) nextQuestion(next)
     await persist(next, event)
+    if (outcome === 'correct' || outcome === 'hint_correct' || outcome === 'incorrect' || outcome === 'hint_incorrect' || outcome === 'trace_failed') {
+      const answerAudio = quiz.value && (autoPronounce.value || quiz.value.kind === 'listen') ? () => playFeedback(false) : undefined
+      sounds.feedback(outcome === 'correct' || outcome === 'hint_correct' ? 'correct' : 'incorrect', isPlaying(), answerAudio)
+    }
     if (!studiedToday.value) user.value = await api<User>('/api/me')
     if (outcome === 'introduced' || (event.question.kind === 'trace' && ['correct','skipped','revealed'].includes(outcome))) {
       const stage = event.question.stageId
@@ -513,17 +543,15 @@ async function saveOutcome(outcome: StudyOutcome, details: Pick<StudyEvent, 'ans
   })
 }
 
-async function choose(choice: string) {
+function choose(choice: string) {
   if (!quiz.value || !run.value) return
   const correct = isCorrectChoice(choice, quiz.value.target)
-  const id = question.value?.id
-  await saveOutcome(run.value.hint ? (correct ? 'hint_correct' : 'hint_incorrect') : (correct ? 'correct' : 'incorrect'), { answer: choice })
-  if (feedback.value && question.value?.id === id) playFeedback()
+  return saveOutcome(run.value.hint ? (correct ? 'hint_correct' : 'hint_incorrect') : (correct ? 'correct' : 'incorrect'), { answer: choice })
 }
 
-function playFeedback() {
-  if (quiz.value?.word) speakWord(quiz.value.word)
-  else if (quiz.value) speakKana(quiz.value.target)
+function playFeedback(manual = true) {
+  if (quiz.value?.word) speakWord(quiz.value.word, manual)
+  else if (quiz.value) speakKana(quiz.value.target, manual)
 }
 
 async function checkTrace() {
@@ -550,6 +578,7 @@ async function match(key: string) {
     next.matched.push(key)
     next.pairChoice = ''
     await persist(next)
+    sounds.play('correct', isPlaying(), true)
   })
 }
 
@@ -566,6 +595,7 @@ async function submitInput() {
 
 async function advance() {
   if (!run.value || busy.value) return
+  sounds.cancelSpeech()
   if (teaching.value && !run.value.transition && !feedback.value) {
     await saveOutcome('introduced', {}, true)
     return
@@ -580,6 +610,8 @@ async function advance() {
 }
 
 async function afterFinish() {
+  stopAudio()
+  sounds.play('complete', false)
   await Promise.all([
     loadProfile(),
     refreshCourse(),
@@ -620,6 +652,7 @@ watch([lessonMap, () => course.value?.lessons], ([element], _, onCleanup) => {
 watch(() => question.value && run.value && !run.value.transition
   ? [run.value.id, run.value.round, run.value.cursor].join(':') : '', key => {
   stopAudio()
+  sounds.cancelSpeech()
   written.value = false
   if (key) void nextTick(() => playCurrent())
 }, { flush: 'post' })
@@ -663,15 +696,19 @@ onMounted(() => {
 .study-keyboard .option:disabled { opacity: .55; }
 .review-round { text-align: center; margin: 0 0 8px; }
 .lesson .action { flex-wrap: wrap; }
+@media (prefers-reduced-motion: no-preference) {
+  .study-result > svg { animation: celebrate .32s ease-out both; }
+  @keyframes celebrate { from { opacity: .4; transform: scale(.9); } to { opacity: 1; transform: scale(1); } }
+}
 </style>
 
 <template>
-  <div class="learn-app">
+  <div class="learn-app" @click.capture="playClick" @pointerup.capture="sounds.prime()" @keydown.enter.capture="sounds.prime()">
     <LearnArt/>
     <header><div class="wrap">
       <button class="brand" type="button" aria-label="日和首页" @click="go('home')"><svg aria-hidden="true"><use href="#dog"/></svg>日和</button>
       <nav aria-label="主导航">
-        <button v-for="entry in tabs" :key="entry.page" :class="{ active: tab === entry.page }" :aria-current="tab === entry.page ? 'page' : undefined" type="button" @click="go(entry.page)"><Icon :name="entry.icon"/>{{ entry.label }}</button>
+        <button v-for="entry in tabs" :key="entry.page" :class="{ active: tab === entry.page || (tab === 'settings' && entry.page === 'profile') }" :aria-current="tab === entry.page ? 'page' : undefined" :data-study-click="entry.page !== tab || run ? '' : undefined" type="button" @click="go(entry.page)"><Icon :name="entry.icon"/>{{ entry.label }}</button>
       </nav>
       <div id="days"><Icon name="fire"/>{{ user?.streak ?? 0 }} 天</div>
     </div></header>
@@ -679,7 +716,7 @@ onMounted(() => {
     <main class="wrap">
       <p v-if="error" class="error" role="alert">{{ error }}</p>
       <section v-if="run" class="lesson">
-        <div v-if="result" class="card">
+        <div v-if="result" class="card study-result">
           <svg width="140" height="140" aria-hidden="true"><use href="#dog"/></svg>
           <h1>{{ run.supplement ? '补充学习完成' : lesson ? lesson.title + ' · 已通关' : '专项练习完成' }}</h1>
           <p v-if="run.stats.assessed" class="muted">首次正确率 {{ Math.round(run.stats.firstCorrect / run.stats.assessed * 100) }}% · 独立答对 {{ run.stats.firstCorrect }} / {{ run.stats.assessed }}</p>
@@ -687,15 +724,15 @@ onMounted(() => {
           <p class="muted">查看答案 {{ run.stats.revealed }} · 跳过 {{ run.stats.skipped }} · 巩固 {{ run.round }} 轮</p>
           <p v-if="run.stats.pending" class="notice">还有 {{ run.stats.pending }} 道待巩固</p>
           <div class="action">
-            <button v-if="nextLesson" :disabled="busy" type="button" class="primary" @click="start(nextLesson.id)">继续下一关</button>
-            <button v-if="lesson && run.stats.pending" :disabled="busy" type="button" class="soft" @click="reviewLesson">巩固剩余题目</button>
+            <button v-if="nextLesson" :disabled="busy" type="button" class="primary" data-study-click @click="start(nextLesson.id)">继续下一关</button>
+            <button v-if="lesson && run.stats.pending" :disabled="busy" type="button" class="soft" data-study-click @click="reviewLesson">巩固剩余题目</button>
             <button class="soft" type="button" @click="go(lesson ? 'home' : 'practice')">{{ lesson ? '返回地图' : '返回练习' }}</button>
           </div>
         </div>
         <div v-else-if="run.transition" class="card">
           <h1>巩固第 {{ run.round }} 轮</h1>
           <p>本轮还有 {{ run.queue.length }} 道题需要巩固。</p>
-          <div class="action"><button class="hint" type="button" @click="go(lesson ? 'home' : 'practice')">退出</button><button class="primary" type="button" :disabled="busy" @click="advance">开始巩固</button></div>
+          <div class="action"><button class="hint" type="button" @click="go(lesson ? 'home' : 'practice')">退出</button><button class="primary" type="button" :disabled="busy" data-study-click @click="advance">开始巩固</button></div>
         </div>
         <template v-else-if="current && activeCourse">
           <div class="line lesson-progress" :data-lesson-id="question?.lessonId">
@@ -765,14 +802,14 @@ onMounted(() => {
               <span v-if="feedback.expected && feedback.question.kind !== 'trace' && ['incorrect', 'hint_incorrect', 'revealed'].includes(feedback.outcome)">正确答案 {{ feedback.expected }}</span>
               <span v-if="['incorrect','hint_correct','hint_incorrect','trace_failed'].includes(feedback.outcome)">稍后会再次练习这道题。</span>
               <span v-if="retryGuidance">{{ retryGuidance }}</span>
-              <button v-if="quiz" class="soft" type="button" @click="playFeedback"><Icon name="sound"/> 播放答案</button>
+              <button v-if="quiz" class="soft" type="button" @click="playFeedback()"><Icon name="sound"/> 播放答案</button>
             </div>
             <div v-if="!feedback && !teaching" class="study-tools">
-              <button v-if="current.kind !== 'trace'" class="hint" type="button" :disabled="busy" @click="saveOutcome('revealed')">查看答案</button>
-              <button class="hint" type="button" :disabled="busy" @click="saveOutcome('skipped', {}, true)">跳过</button>
+              <button v-if="current.kind !== 'trace'" class="hint" type="button" :disabled="busy" data-study-click @click="saveOutcome('revealed')">查看答案</button>
+              <button class="hint" type="button" :disabled="busy" data-study-click @click="saveOutcome('skipped', {}, true)">跳过</button>
             </div>
             <div class="action">
-              <button v-if="feedback || teaching" class="primary" type="button" :disabled="busy" @click="advance">{{ isLastQuestion ? '完成' : '继续' }}</button>
+              <button v-if="feedback || teaching" class="primary" type="button" :disabled="busy" :data-study-click="isLastQuestion ? undefined : ''" @click="advance">{{ isLastQuestion ? '完成' : '继续' }}</button>
               <button v-else-if="current.kind === 'trace'" class="primary" type="button" :disabled="busy || !written" @click="checkTrace">检查书写</button>
               <button v-else-if="current.kind === 'input'" class="primary" type="button" :disabled="busy || !run.typed.trim()" @click="submitInput">检查拼写</button>
             </div>
@@ -795,12 +832,13 @@ onMounted(() => {
               :disabled="busy || !unlocked(item)"
               :aria-label="`第 ${index + 1} 关 ${item.title} · ${lessonNodeStatus(item)}`"
               type="button"
+              data-study-click
               @click="start(item.id)"
             >{{ completed.includes(item.id) ? '✓' : lessonCards(item).map(glyph)[0] ?? index + 1 }}</button>
             <div><small>第 {{ index + 1 }} 关　<span lang="ja">{{ lessonCards(item).map(glyph).join('') }}</span></small><h3>{{ item.title }}</h3>
-              <button v-if="unlocked(item)" class="primary" :disabled="busy" type="button" @click="start(item.id)">{{ isInProgress(item.id) ? '继续学习' : completed.includes(item.id) ? '再练一次' : '开始学习' }} <Icon name="arrow"/></button>
+              <button v-if="unlocked(item)" class="primary" :disabled="busy" type="button" data-study-click @click="start(item.id)">{{ isInProgress(item.id) ? '继续学习' : completed.includes(item.id) ? '再练一次' : '开始学习' }} <Icon name="arrow"/></button>
               <small v-else><Icon name="lock"/> 完成前置关卡解锁</small>
-              <button v-if="!isInProgress(item.id) && supplementCount(item)" class="supplement" type="button" :disabled="busy" @click="start(item.id, true)">补充学习 · {{ supplementCount(item) }} 项</button>
+              <button v-if="!isInProgress(item.id) && supplementCount(item)" class="supplement" type="button" :disabled="busy" data-study-click @click="start(item.id, true)">补充学习 · {{ supplementCount(item) }} 项</button>
             </div>
           </div>
         </div>
@@ -808,12 +846,14 @@ onMounted(() => {
       </section>
 
       <section v-else-if="tab === 'chart'" class="lesson">
-        <div class="line between chart-heading"><h1>五十音图</h1><div class="center"><button :class="katakana ? 'soft' : 'primary'" type="button" :aria-pressed="!katakana" @click="katakana = false">平假名</button><button :class="katakana ? 'primary' : 'soft'" type="button" :aria-pressed="katakana" @click="katakana = true">片假名</button></div></div>
+        <div class="line between chart-heading"><h1>五十音图</h1><div class="center"><button :class="katakana ? 'soft' : 'primary'" type="button" :aria-pressed="!katakana" :data-study-click="katakana ? '' : undefined" @click="katakana = false">平假名</button><button :class="katakana ? 'primary' : 'soft'" type="button" :aria-pressed="katakana" :data-study-click="!katakana ? '' : undefined" @click="katakana = true">片假名</button></div></div>
         <p class="muted">点字听读音，跟着笔顺描写。</p>
         <div class="grid"><template v-for="(item, index) in chart" :key="index"><span v-if="item.glyph === ' '" aria-hidden="true"></span><button v-else class="option" type="button" @click="showKana(katakana ? String.fromCharCode(item.glyph.charCodeAt(0) + 96) : item.glyph, item.reading)"><span lang="ja">{{ katakana ? String.fromCharCode(item.glyph.charCodeAt(0) + 96) : item.glyph }}</span><small>{{ item.reading }}</small></button></template></div>
       </section>
 
       <PracticePage v-else-if="tab === 'practice'" :user="!!user" :grades="grades" :questions="weaknessQuestions" :resume="resumePractice" @start="startPractice" @resume="startPractice('weakness')" @home="go('home')"/>
+
+      <SoundSettings v-else-if="tab === 'settings'" :settings="soundSettings" :auto-pronounce="autoPronounce" :busy="busy" @change="sounds.update" @pronunciation="togglePronunciation" @back="go('profile')"/>
 
       <section v-else class="mobilePage">
         <div v-if="user" class="card account">
@@ -842,8 +882,8 @@ onMounted(() => {
             </div>
           </div>
           <p v-if="!studiedToday" class="muted">完成一次学习即可打卡。</p>
-          <button class="soft" type="button" @click="togglePronunciation">{{ autoPronounce ? '关闭非听力题自动发音' : '开启非听力题自动发音' }}</button>
         </div>
+        <button class="soft" type="button" data-study-click @click="go('settings')">设置</button>
       </section>
     </main>
 

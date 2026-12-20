@@ -146,8 +146,8 @@ function entryKey(item: StudyMistake) {
           <dt>错题记录</dt><dd>答错 {{ detail.errors }} · 描写未通过 {{ detail.failures }} · 提示 {{ detail.hints }} · 查看答案 {{ detail.reveals }} · 跳过 {{ detail.skips }}</dd>
           <dt>跨日独立答对</dt><dd>{{ detail.streak }} / 3</dd>
         </dl>
-        <button v-if="resume" class="primary" type="button" @click="emit('resume')">继续练习</button>
-        <button v-else class="primary" type="button" @click="emit('start', 'mistakes', [detail.question])">重练这道题</button>
+        <button v-if="resume" class="primary" type="button" data-study-click @click="emit('resume')">继续练习</button>
+        <button v-else class="primary" type="button" data-study-click @click="emit('start', 'mistakes', [detail.question])">重练这道题</button>
       </div>
     </template>
 
@@ -187,8 +187,8 @@ function entryKey(item: StudyMistake) {
               </li>
             </ul>
             <div class="practice-actions">
-              <button v-if="resume" class="primary" type="button" @click="emit('resume')">继续练习</button>
-              <button v-else-if="status !== 'mastered'" class="primary" type="button" @click="startBatch">练习本页错题</button>
+              <button v-if="resume" class="primary" type="button" data-study-click @click="emit('resume')">继续练习</button>
+              <button v-else-if="status !== 'mastered'" class="primary" type="button" data-study-click @click="startBatch">练习本页错题</button>
               <div v-if="list.total > pageSize" class="practice-pagination" aria-label="错题分页">
                 <button class="soft" type="button" :disabled="page === 1" @click="page--">上一页</button>
                 <span>{{ page }} / {{ Math.ceil(list.total / pageSize) }}</span>
@@ -207,16 +207,16 @@ function entryKey(item: StudyMistake) {
           <h2>弱点强化</h2>
           <p v-if="questions.length">{{ questions.length }} 道题 · 约 {{ Math.max(1, Math.ceil(questions.length / 2)) }} 分钟</p>
           <p v-else>学完几道题后，这里会出现适合你的复习题。</p>
-          <button v-if="resume" class="primary" type="button" @click="emit('resume')">继续练习</button>
-          <button v-else-if="user && questions.length" class="primary" type="button" @click="emit('start', 'weakness', questions)">开始强化</button>
-          <button v-else class="soft" type="button" @click="emit('home')">去主线学习</button>
+          <button v-if="resume" class="primary" type="button" data-study-click @click="emit('resume')">继续练习</button>
+          <button v-else-if="user && questions.length" class="primary" type="button" data-study-click @click="emit('start', 'weakness', questions)">开始强化</button>
+          <button v-else class="soft" type="button" data-study-click @click="emit('home')">去主线学习</button>
         </section>
         <section class="card">
           <h2>错题库 <small v-if="list">{{ total }} 题</small></h2>
           <p v-if="list && total">待复习 {{ toReview }} 题 · 已掌握 {{ list.counts.mastered }} 题</p>
           <p v-else-if="list" class="muted">暂无错题。</p>
           <p v-else-if="!user" class="muted">登录后可复习错题。</p>
-          <button v-if="user" class="soft" type="button" @click="showBook">查看错题</button>
+          <button v-if="user" class="soft" type="button" data-study-click @click="showBook">查看错题</button>
         </section>
       </div>
     </template>
