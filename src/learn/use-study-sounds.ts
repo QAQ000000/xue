@@ -76,18 +76,25 @@ export function useStudySounds() {
     pendingSpeech = undefined
   }
 
+  function soundGain(name: Cue) {
+    const ducking = speechActive ? (name === 'incorrect' ? .6 : .22) : 1
+    return settings.value.volume / 100 * scale * ducking
+  }
+
   function play(name: Cue, pair = false) {
     const cue = cues[name]
     const prefs = settings.value
     const buffer = buffers.get(name)
-    if (speechActive || !prefs.enabled || !prefs[cue.setting] || !prefs.volume || context?.state !== 'running' || !buffer) return false
+    if (!prefs.enabled || !prefs[cue.setting] || !prefs.volume || context?.state !== 'running' || !buffer) return false
+    // An incorrect answer still gets a cue while the prompt is speaking.
+    if (speechActive && name !== 'incorrect') return false
     if (name === 'click' && activeCue && activeCue !== 'click') return false
     stopSound()
     const source = context.createBufferSource()
     const gain = context.createGain()
     source.buffer = buffer
     scale = pair ? .65 : 1
-    gain.gain.value = prefs.volume / 100 * scale
+    gain.gain.value = soundGain(name)
     source.connect(gain).connect(context.destination)
     source.onended = () => {
       if (active === source) {
@@ -113,9 +120,8 @@ export function useStudySounds() {
 
   function feedback(name: 'correct' | 'incorrect', pronounce?: () => void) {
     cancelSpeech()
-    if (speechActive) return
     const played = play(name)
-    if (pronounce) {
+    if (pronounce && !speechActive) {
       if (played) pendingSpeech = window.setTimeout(pronounce, name === 'correct' ? 250 : 400)
       else pronounce()
     }
@@ -123,9 +129,7 @@ export function useStudySounds() {
 
   function adjustGain() {
     if (!activeCue || !activeGain || !context) return
-    const ducking = speechActive ? .22 : 1
-    const level = settings.value.volume / 100 * scale * ducking
-    activeGain.gain.setTargetAtTime(level, context.currentTime, .015)
+    activeGain.gain.setTargetAtTime(soundGain(activeCue), context.currentTime, .015)
   }
 
   function setSpeechActive(value: boolean) {

@@ -176,9 +176,11 @@ async function checkStudySounds(browser, base, phone) {
       }
       window.SpeechSynthesisUtterance = class { constructor(text) { this.text = text } }
       window.speechSynthesis.getVoices = () => [{ lang: 'ja-JP' }]
+      window.speechSynthesis.cancel = () => { window.studyPromptPlaying = false }
       window.speechSynthesis.speak = utterance => {
         window.studySoundEvents.push({ name: utterance.text, at: performance.now() })
-        setTimeout(() => utterance.onend?.(), 20)
+        if (utterance.text === 'う') window.studyPromptPlaying = true
+        else setTimeout(() => utterance.onend?.(), 20)
       }
     })
     const registration = await page.request.post(base + '/api/auth/register', { data: { username: phone ? 'sounds_mobile' : 'sounds_desktop', password, nickname: '音效回归' } })
@@ -187,6 +189,10 @@ async function checkStudySounds(browser, base, phone) {
       id: `h01:read:${target}:1`, stageId: 'hiragana', lessonId: 'h01', version: 0,
       kind: 'read', knowledgeIds: [target], target, options: [target, 'o', 'u'],
     }))
+    questions.push({
+      id: 'h01:listen:u:1', stageId: 'hiragana', lessonId: 'h01', version: 0,
+      kind: 'listen', knowledgeIds: ['u'], target: 'u', options: ['u', 'o', 'a'],
+    })
     const saved = await page.request.put(base + '/api/study/session', { data: {
       scope: 'lesson:hiragana:h01', revision: 0, mutationId: 'sounds-start', session: newRun(questions, 'lesson'),
     } })
@@ -216,26 +222,36 @@ async function checkStudySounds(browser, base, phone) {
     await activate('继续')
     await activate('o')
     await activate('继续')
+    await page.waitForFunction(() => window.studyPromptPlaying)
+    await activate('お')
+    await page.getByText('答错了', { exact: true }).waitFor()
+    assert.equal(await page.evaluate(() => window.studyPromptPlaying), true)
+    assert.deepEqual((await events()).filter(event => event.name !== 'click').map(event => event.name),
+      ['correct', 'え', 'incorrect', 'い', 'incorrect', 'う', 'incorrect'])
+    await activate('继续')
     await activate('开始巩固')
+    await activate('跳过')
     await activate('跳过')
     await activate('跳过')
     await page.getByRole('heading', { name: '本关完成！' }).waitFor()
     assert.equal(await page.locator('.study-result').evaluate(node => node.classList.contains('arriving')), Boolean(phone))
     await page.waitForFunction(() => window.studySoundEvents.some(event => event.name === 'complete'))
-    assert.deepEqual((await events()).filter(event => event.name !== 'click').map(event => event.name), ['correct', 'え', 'incorrect', 'い', 'incorrect', 'complete'])
+    assert.equal((await events()).filter(event => event.name === 'incorrect').length, 3)
+    assert.equal((await events()).filter(event => event.name === 'complete').length, 1)
     assert.equal(await page.getByRole('navigation', { name: '主导航' }).count(), 0)
     assert.equal(await page.getByRole('button', { name: '日和首页' }).count(), 0)
     assert.equal(await page.getByRole('button', { name: '继续下一关' }).isVisible(), true)
     await activate('查看详情')
     const sheet = page.getByRole('dialog', { name: '学习详情' })
-    assert.equal(await sheet.getByText('待巩固 · 2 题').count(), 1)
+    assert.equal(await sheet.getByText('待巩固 · 3 题').count(), 1)
     assert.equal(await sheet.getByText('使用提示').count(), 0)
     assert.equal(await sheet.getByText('い', { exact: true }).count(), 1)
     assert.equal(await sheet.getByText('あ', { exact: true }).count(), 1)
+    assert.equal(await sheet.getByText('う', { exact: true }).count(), 1)
     await activate('关闭详情')
     assert.equal(await page.locator('.study-result').evaluate(node => node.classList.contains('arriving')), false)
     const metrics = await page.locator('.metric strong').allTextContents()
-    assert.deepEqual(metrics.slice(0, 2), ['3', '33%'])
+    assert.deepEqual(metrics.slice(0, 2), ['4', '25%'])
     assert.match(metrics[2], /^\d+:\d{2}$/)
     for (const width of phone ? [390, 320] : [1366]) {
       await page.setViewportSize({ width, height: phone ? 720 : 900 })
