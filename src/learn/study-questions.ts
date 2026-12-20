@@ -1,7 +1,7 @@
 import type { StudyQuestion } from '../shared/study'
 import type { Course } from '../shared/course'
 import type { Attempt, Step } from './model'
-import { newRun, recordOutcome } from './study-run'
+import { newRun, recordOutcome, restoreStudyRun } from './study-run'
 
 export function studyQuestions(steps: Step[], stageId: string, lessonId: string, version: number): StudyQuestion[] {
   const counts = new Map<string, number>()
@@ -20,27 +20,26 @@ export function studyQuestions(steps: Step[], stageId: string, lessonId: string,
 export function restoreLegacy(legacy: Attempt, stageId: string, lessonId: string, version: number) {
   const original = legacy.steps.filter(step => !('retry' in step && step.retry))
   const questions = studyQuestions(original, stageId, lessonId, version)
-  const run = newRun(questions, 'lesson', legacy.supplement)
-  const retries = legacy.steps.slice(Math.max(original.length, legacy.index)).flatMap(step => {
-    if (!('target' in step)) return []
+  const remainingRetries = legacy.steps.slice(Math.max(original.length, legacy.index)).flatMap(step => {
+    if (!('target' in step && step.retry)) return []
     const match = questions.find(item => item.kind === step.kind && item.target === step.target && item.word === step.word)
-    return match ? [{ ...match, options: step.options }] : []
+    return match ? [match] : []
   })
-  const uniqueRetries = [...new Map(retries.map(item => [item.id, item])).values()]
-  if (legacy.index >= original.length && uniqueRetries.length) {
-    run.round = 1
-    run.queue = uniqueRetries
-  } else {
-    run.cursor = Math.max(0, Math.min(legacy.index, questions.length - 1))
-    run.nextQueue = uniqueRetries
-  }
-  run.typed = legacy.typed ?? ''
-  run.hint = Boolean(legacy.hint)
-  run.matched = legacy.matched ?? []
-  run.stats.firstCorrect = legacy.independent
-  run.stats.assessed = legacy.independent + legacy.assisted
-  // The previous format only stored aggregate assisted scores, so no past outcomes are inferred.
-  if (legacy.selected) {
+  const fresh = newRun(questions, 'lesson', legacy.supplement)
+  const run = restoreStudyRun({
+    ...fresh,
+    format: undefined,
+    round: Number(legacy.index >= questions.length),
+    cursor: Math.max(0, Math.min(legacy.index, questions.length)),
+    nextQueue: [...new Map(remainingRetries.map(item => [item.id, item])).values()],
+    typed: legacy.typed ?? '',
+    hint: Boolean(legacy.hint),
+    matched: legacy.matched ?? [],
+    // The previous format only stored aggregate assisted scores, so no past outcomes are inferred.
+    stats: { ...fresh.stats, firstCorrect: legacy.independent, assessed: legacy.independent + legacy.assisted,
+      legacyAssisted: legacy.assisted },
+  })
+  if (!run.finished && legacy.selected) {
     const current = run.queue[run.cursor]
     if (current?.target && current.options?.includes(legacy.selected)) {
       const correct = current.target === legacy.selected

@@ -1,8 +1,12 @@
 import assert from 'node:assert/strict'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { test } from 'node:test'
 import { tsImport } from 'tsx/esm/api'
 
-const { selectWeakness } = await tsImport('../server/src/weakness.ts', import.meta.url)
+const { selectWeakness, selectWarmup } = await tsImport('../server/src/weakness.ts', import.meta.url)
+const { createApp } = await tsImport('../server/src/app.ts', import.meta.url)
 const glyphs = { a: ['あ', 'a'], ka: ['か', 'ka'], ki: ['き', 'ki'], nu: ['ぬ', 'nu'], me: ['め', 'me'], du: ['づ', 'du'] }
 const course = { kana: glyphs, words: { unknown: { display: 'かき', reading: 'かき', input: 'かき', zh: '柿子' } } }
 const today = '2026-12-21'
@@ -72,4 +76,106 @@ test('an observed pairing mistake can become a contrast in a previously assessed
   const listening = question('listen', 'nu')
   const output = selectWeakness([observation(pairing, 'incorrect', today, 0, 'nu→me'), observation(listening, 'correct')], context())
   assert.deepEqual(new Set(output.find(item => item.kind === 'listen').options), new Set(['nu', 'me']))
+})
+
+const teaching = (id, items) => ({ id, activities: [{ type: 'teachTrace', items }] })
+const warmupCourse = {
+  ...course, version: 1,
+  lessons: [teaching('h01', ['a', 'du', 'ka']), teaching('h02', ['nu', 'me']), teaching('h03', ['ki'])],
+}
+
+test('warmup prioritizes recent mistakes from the preceding lesson, caps the batch, and excludes recent correct-only history', () => {
+  const previous = { ...trace('nu'), lessonId: 'h02' }
+  const inputs = [
+    observation(trace('ka'), 'incorrect', days[0]),
+    observation(trace('a'), 'correct', '2026-12-01'),
+    observation({ ...trace('me'), lessonId: 'h02' }, 'correct'),
+    observation(previous, 'skipped'),
+    observation(question('listen', 'a'), 'incorrect', days[0]),
+  ]
+  const pick = (items, lesson, slots = 3) => selectWarmup(items, context(), 'hiragana', warmupCourse, lesson, slots)
+  assert.deepEqual(pick(inputs, 'h01'), [])
+  assert.deepEqual(pick([], 'h03'), [])
+  assert.deepEqual(pick(inputs.filter(item => item.outcome === 'correct' && item.day === today), 'h03'), [])
+  assert.deepEqual(pick(inputs, 'h03', 1), [{ ...previous, placement: 'warmup' }])
+  const selected = pick(inputs, 'h03', 10)
+  assert.equal(selected.length, 3)
+  assert.equal(new Set(selected.map(item => item.id)).size, 3)
+  assert.ok(selected.every(item => item.placement === 'warmup' && item.version === 1))
+})
+
+test('warmup restricts every target, word, distractor and confusion to known, earlier, pronounceable content', () => {
+  const valid = question('listen', 'a', ['a', 'ka'])
+  const pairing = { ...base, id: 'pair', kind: 'pair', keys: ['a', 'nu'], knowledgeIds: ['a', 'nu'] }
+  const inputs = [
+    observation({ ...valid, lessonId: 'h02' }, 'incorrect'),
+    observation({ ...valid, stageId: 'katakana' }, 'incorrect'),
+    observation({ ...valid, id: 'with-unknown', target: 'ka', options: ['ka', 'nu'] }, 'incorrect'),
+    observation(question('listen', 'du', ['a', 'du']), 'incorrect'),
+    observation(question('listen', 'ki', ['a', 'ki']), 'incorrect'),
+    observation({ ...base, id: 'input', kind: 'input', key: 'unknown', knowledgeIds: ['word/unknown'] }, 'incorrect'),
+    observation(pairing, 'incorrect', today, 0, 'a→nu'),
+    observation(valid, 'incorrect', today, 0, 'nu'),
+  ]
+  const selected = selectWarmup(inputs, context([...Object.keys(glyphs), 'word/unknown']), 'hiragana', warmupCourse, 'h02', 3)
+  assert.deepEqual(selected.map(item => item.id), [valid.id])
+  assert.deepEqual(new Set(selected[0].options), new Set(['a', 'ka']))
+  assert.deepEqual(selectWarmup(inputs, context(['a']), 'hiragana', warmupCourse, 'h02', 3), [])
+})
+
+test('warmup reuses prior lesson evidence in a pinned update only when referenced content still matches', () => {
+  const previous = { ...question('listen', 'a'), version: 0 }
+  const incorrect = observation(previous, 'incorrect')
+  const reused = selectWarmup([incorrect], context(), 'hiragana', warmupCourse, 'h02', 1)
+  assert.equal(reused[0].id, previous.id)
+  assert.equal(reused[0].version, warmupCourse.version)
+  const changed = { ...warmupCourse, kana: { ...glyphs, ka: ['か', 'ka-alt'] } }
+  assert.deepEqual(selectWarmup([incorrect], context(), 'hiragana', changed, 'h02', 1), [])
+  assert.deepEqual(selectWarmup([observation({ ...previous, version: 2 }, 'incorrect')], context(), 'hiragana', warmupCourse, 'h02', 1), [])
+  assert.equal(selectWeakness([observation({ ...previous, placement: 'warmup' }, 'correct')], context())[0].placement, undefined)
+})
+
+test('warmup API validates requests and returns only the account’s taught history for the requested lesson', async () => {
+  const dataDir = await mkdtemp(join(tmpdir(), 'hiyori-warmup-'))
+  const app = await createApp({ dataDir, studyDate: () => new Date(today + 'T12:00:00Z') })
+  try {
+    const query = '/api/study/warmup?stageId=hiragana&version=0'
+    const request = query + '&lessonId=h02&slots=1'
+    assert.equal((await app.inject({ url: request })).statusCode, 401)
+    async function register(username) {
+      const res = await app.inject({ method: 'POST', url: '/api/auth/register',
+        payload: { username, nickname: '热身测试', password: 'warmup-test-password' } })
+      assert.equal(res.statusCode, 201, res.body)
+      return { cookie: res.headers['set-cookie'].split(';')[0] }
+    }
+
+    const headers = await register('warmup_primary')
+    const other = await register('warmup_secondary')
+    const stat = { firstCorrect: 0, firstWrong: 0, hints: 0, retryCorrect: 0, revealed: 0, skipped: 0, assessed: 0, pending: 0 }
+    const items = [trace('a'), trace('e'), question('listen', 'e', ['a', 'e'])].map(item => ({ ...item, version: 0 }))
+    const send = (entry, index, outcome) => app.inject({ method: 'PUT', url: '/api/study/session', headers, payload: {
+      scope: 'lesson:hiragana:h01', revision: index, mutationId: 'warmup-test-' + index,
+      session: { id: 'warmup-test', source: 'lesson', queue: items, stats: stat },
+      event: { instanceId: String(index), question: entry, outcome, round: 0 },
+    } })
+    assert.equal((await send(items[0], 0, 'correct')).statusCode, 200)
+    assert.equal((await send(items[1], 1, 'correct')).statusCode, 200)
+    assert.equal((await send(items[2], 2, 'incorrect')).statusCode, 200)
+
+    const response = await app.inject({ url: request, headers })
+    assert.equal(response.statusCode, 200, response.body)
+    const [picked] = response.json().questions
+    assert.equal(response.json().questions.length, 1)
+    assert.equal(picked.id, items[2].id)
+    assert.equal(picked.lessonId, 'h01')
+    assert.equal(picked.version, 0)
+    assert.equal(picked.placement, 'warmup')
+    assert.deepEqual((await app.inject({ url: request, headers: other })).json(), { questions: [] })
+    assert.deepEqual((await app.inject({ url: query + '&lessonId=h01&slots=1', headers })).json(), { questions: [] })
+    assert.equal((await app.inject({ url: query + '&lessonId=h02&slots=4', headers })).statusCode, 400)
+    assert.equal((await app.inject({ url: request.replace('version=0', 'version=100'), headers })).statusCode, 404)
+  } finally {
+    await app.close()
+    await rm(dataDir, { recursive: true, force: true })
+  }
 })

@@ -1,5 +1,6 @@
 export type StudyKind = 'trace' | 'word' | 'sentence' | 'listen' | 'read' | 'beat' | 'pair' | 'input'
 export type StudySource = 'lesson' | 'mistakes' | 'weakness'
+export type StudyPlacement = 'warmup' | 'reappearance'
 export type StudyOutcome = 'introduced' | 'correct' | 'incorrect' | 'hint' | 'hint_correct' | 'hint_incorrect' | 'revealed' | 'skipped' | 'trace_failed'
 export interface StudyQuestion {
   id: string
@@ -15,6 +16,7 @@ export interface StudyQuestion {
   key?: string
   keys?: string[]
   supplement?: boolean
+  placement?: StudyPlacement
 }
 export interface StudyEvent {
   question: StudyQuestion
@@ -31,6 +33,8 @@ export interface StudyStats {
   firstWrong: number
   hints: number
   retryCorrect: number
+  reappearanceCorrect?: number
+  legacyAssisted?: number
   revealed: number
   skipped: number
   assessed: number

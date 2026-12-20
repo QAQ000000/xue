@@ -1,18 +1,21 @@
 import type { FastifyInstance } from 'fastify'
+import { z } from 'zod'
 import { stableId, type Course } from '../../src/shared/course.js'
 import { hasStandalonePronunciation } from '../../src/shared/pronunciation.js'
+import { knowledgeBeforeLesson, reviewContentMatches, validReviewQuestion, validWarmupQuestion } from '../../src/shared/review.js'
 import type { StudyEvent, StudyQuestion } from '../../src/shared/study.js'
 import { requireUser } from './auth.js'
 import { getCourse } from './course.js'
 import type { AppDb } from './db.js'
 
-export type WeaknessEvidence = Pick<StudyEvent, 'question' | 'round' | 'outcome' | 'answer'> & { day: string }
+export type WeaknessEvidence = Pick<StudyEvent, 'question' | 'round' | 'outcome' | 'answer' | 'immediateRetry'> & { day: string }
 
 type Context = {
   course: (question: StudyQuestion) => Course | undefined
   known: (stageId: string) => ReadonlySet<string>
   today: string
   random?: () => number
+  warmup?: { slots: number; previousLessonId: string }
 }
 
 type Candidate = {
@@ -22,6 +25,8 @@ type Candidate = {
   days: number
   scarcity: number
   confusion: Map<string, number>
+  previousMistake: boolean
+  recentReview: boolean
 }
 
 const dayMs = 86_400_000
@@ -32,26 +37,6 @@ const influence: Partial<Record<StudyEvent['outcome'], number>> = {
 
 function difficulty(candidate: Candidate) {
   return .4 * candidate.history + .3 * candidate.recent + .2 * Math.min(1, candidate.days / 30) + .1 * candidate.scarcity
-}
-
-function validQuestion(question: StudyQuestion, course: Course, known: ReadonlySet<string>) {
-  if (question.kind === 'word' || question.kind === 'sentence' || !question.knowledgeIds.length) return false
-  const cardKeys = [...(question.keys ?? []), ...(question.options ?? []), ...(question.target ? [question.target] : [])]
-  if (question.kind === 'trace' && question.key) cardKeys.push(question.key)
-  if (cardKeys.some(key => !course.kana[key] || !known.has(key))) return false
-  if (question.kind === 'listen' || question.kind === 'read' || question.kind === 'pair') {
-    if (!cardKeys.every(key => hasStandalonePronunciation(course.kana[key][0]))) return false
-    const alternatives = question.keys ?? question.options ?? []
-    if (alternatives.length < 2 || new Set(alternatives.map(key => course.kana[key][1])).size !== alternatives.length) return false
-  }
-  const wordKey = question.kind === 'input' ? question.key : question.word
-  if (wordKey) {
-    const word = course.words[wordKey]
-    if (!word || !known.has('word/' + wordKey)) return false
-    const learnedGlyphs = new Set(Object.entries(course.kana).filter(([key]) => known.has(key)).map(([, [glyph]]) => glyph))
-    if ([...word.display + word.reading + word.input].some(glyph => !learnedGlyphs.has(glyph))) return false
-  }
-  return question.knowledgeIds.every(key => known.has(key))
 }
 
 function adaptChoices(candidate: Candidate, context: Context, random: () => number) {
@@ -78,6 +63,7 @@ function adaptChoices(candidate: Candidate, context: Context, random: () => numb
 
 export function selectWeakness(evidence: readonly WeaknessEvidence[], context: Context): StudyQuestion[] {
   const random = context.random ?? Math.random
+  const warmup = context.warmup
   const groups = new Map<string, WeaknessEvidence[]>()
   const pairConfusions = new Map<string, Map<string, Set<string>>>()
   for (const item of evidence) {
@@ -106,17 +92,17 @@ export function selectWeakness(evidence: readonly WeaknessEvidence[], context: C
     const ordered = [...group].sort((a, b) => b.day.localeCompare(a.day))
     const selected = ordered.find(({ question }) => {
       const course = context.course(question)
-      return course && validQuestion(question, course, context.known(question.stageId))
+      return course && validReviewQuestion(question, course, context.known(question.stageId))
     })
     if (!selected) continue
 
-    // Each day contributes one first-round observation. Immediate retries do not improve the estimate.
+    // Each day contributes one first-attempt observation per skill.
     const firstDays = new Map<string, number>()
     const confusion = new Map<string, number>()
     const confusionDays = new Set<string>()
     for (const item of ordered) {
       const result = influence[item.outcome]!
-      if (item.round === 0) firstDays.set(item.day, Math.max(result, firstDays.get(item.day) ?? 0))
+      if (item.round === 0 && !item.immediateRetry) firstDays.set(item.day, Math.max(result, firstDays.get(item.day) ?? 0))
       if (item.answer && ['incorrect', 'hint_incorrect'].includes(item.outcome)) {
         const key = item.answer
         const observed = JSON.stringify([item.day, key])
@@ -133,7 +119,12 @@ export function selectWeakness(evidence: readonly WeaknessEvidence[], context: C
     const history = (firstResults.reduce((sum, value) => sum + value, 0) + .75) / (firstResults.length + 3)
     const recent = (firstResults.slice(0, 3).reduce((sum, value) => sum + value, 0) + .25) / (Math.min(3, firstResults.length) + 1)
     const days = Math.max(0, (Date.parse(context.today) - Date.parse(ordered[0].day)) / dayMs)
-    candidates.push({ question: selected.question, history, recent, days, scarcity: 1 / (1 + firstResults.length), confusion })
+    const recentMistakes = warmup ? ordered.filter(item =>
+      influence[item.outcome]! > 0 && (Date.parse(context.today) - Date.parse(item.day)) / dayMs <= 3) : []
+    const previousMistake = recentMistakes.some(item => item.question.lessonId === warmup?.previousLessonId)
+    const recentReview = recentMistakes.some(item => item.outcome === 'revealed' || item.outcome === 'skipped')
+    candidates.push({ question: selected.question, history, recent, days, scarcity: 1 / (1 + firstResults.length),
+      confusion, previousMistake, recentReview })
   }
 
   const result: StudyQuestion[] = []
@@ -145,44 +136,94 @@ export function selectWeakness(evidence: readonly WeaknessEvidence[], context: C
       let ticket = random() * pool.reduce((sum, candidate) => sum + weight(candidate), 0)
       const picked = pool.find(candidate => (ticket -= weight(candidate)) < 0) ?? pool[pool.length - 1]
       used.add(picked.question.id)
-      result.push(adaptChoices(picked, context, random))
+      const { placement: _, ...question } = adaptChoices(picked, context, random)
+      result.push(warmup ? { ...question, placement: 'warmup' } : question)
     }
   }
-  draw(6, candidate => candidate.history >= .3, difficulty)
-  draw(2, candidate => candidate.recent >= .4, difficulty)
-  draw(2, candidate => candidate.history < .3 && candidate.days >= 7, candidate => 1 + Math.min(candidate.days, 90) / 30)
-  draw(10 - result.length, () => true, difficulty)
+  if (warmup) {
+    draw(warmup.slots, candidate => candidate.previousMistake, difficulty)
+    draw(warmup.slots - result.length, candidate =>
+      candidate.recentReview || candidate.history >= .3 || candidate.recent >= .4 || candidate.days >= 7, difficulty)
+  } else {
+    draw(6, candidate => candidate.history >= .3, difficulty)
+    draw(2, candidate => candidate.recent >= .4, difficulty)
+    draw(2, candidate => candidate.history < .3 && candidate.days >= 7, candidate => 1 + Math.min(candidate.days, 90) / 30)
+    draw(10 - result.length, () => true, difficulty)
+  }
   return result
 }
 
+export function selectWarmup(evidence: readonly WeaknessEvidence[], context: Context, stageId: string, course: Course, lessonId: string, slots: number) {
+  const index = course.lessons.findIndex(lesson => lesson.id === lessonId)
+  if (index <= 0) return []
+  const earlier = new Set(course.lessons.slice(0, index).map(lesson => lesson.id))
+  const known = knowledgeBeforeLesson(course, lessonId, context.known(stageId))
+  const eligible = evidence.flatMap(item => {
+    const { question } = item
+    if (question.stageId !== stageId || !earlier.has(question.lessonId) || question.version > course.version) return []
+    if (question.version !== course.version) {
+      const historical = context.course(question)
+      if (!historical || !reviewContentMatches(question, historical, course)) return []
+    }
+    const pinned = { ...question, version: course.version }
+    return validWarmupQuestion(pinned, course, known) ? [{ ...item, question: pinned }] : []
+  })
+  return selectWeakness(eligible, {
+    ...context, known: () => known, course: () => course,
+    warmup: { slots: Math.min(slots, 3), previousLessonId: course.lessons[index - 1].id },
+  })
+}
+
+function weaknessData(store: AppDb, userId: number, today: string, stageId?: string) {
+  type Row = Omit<WeaknessEvidence, 'question' | 'immediateRetry'> & { question: string; immediateRetry: number | null }
+  const rows = store.sqlite.prepare(`
+    SELECT question, outcome, round, answer, day, immediate_retry AS immediateRetry FROM study_attempt_events
+    WHERE user_id = ? AND outcome <> 'introduced' ${stageId ? 'AND stage_id = ?' : ''}
+    ORDER BY id DESC
+  `).all(userId, ...(stageId ? [stageId] : [])) as Row[]
+  const knownByStage = new Map<string, Set<string>>()
+  const knowledge = store.sqlite.prepare('SELECT stage_id, knowledge_id FROM user_knowledge WHERE user_id = ?').all(userId) as { stage_id: string; knowledge_id: string }[]
+  for (const { stage_id, knowledge_id } of knowledge) {
+    const keys = knownByStage.get(stage_id) ?? new Set<string>()
+    keys.add(knowledge_id)
+    knownByStage.set(stage_id, keys)
+  }
+  const courses = new Map<string, Course | undefined>()
+  const context: Context = {
+    today,
+    known: stage => knownByStage.get(stage) ?? new Set<string>(),
+    course: question => {
+      const key = question.stageId + '/' + question.version
+      if (!courses.has(key)) courses.set(key, getCourse(store, question.stageId, question.version))
+      return courses.get(key)
+    },
+  }
+  const evidence = rows.map(row => ({ ...row, question: JSON.parse(row.question) as StudyQuestion, immediateRetry: Boolean(row.immediateRetry) }))
+  return { evidence, context }
+}
+
+const warmupQuery = z.object({
+  stageId: stableId, lessonId: stableId,
+  version: z.string().regex(/^\d+$/).transform(Number).pipe(z.int().min(0).max(2_147_483_647)),
+  slots: z.enum(['1', '2', '3']).transform(Number),
+})
+
 export function registerWeakness(app: FastifyInstance, store: AppDb, today: () => string) {
-  app.get<{ Querystring: { stageId?: string } }>('/api/study/weakness', { preHandler: requireUser }, async (request, reply) => {
+  const authenticated = { preHandler: requireUser }
+  app.get<{ Querystring: { stageId?: string } }>('/api/study/weakness', authenticated, async (request, reply) => {
     const stageId = request.query.stageId
     if (stageId !== undefined && !stableId.safeParse(stageId).success) return reply.code(400).send({ error: 'invalid_stage' })
-    const userId = request.user!.id
-    type Row = Omit<WeaknessEvidence, 'question'> & { question: string }
-    const rows = store.sqlite.prepare(`
-      SELECT question, outcome, round, answer, day FROM study_attempt_events
-      WHERE user_id = ? AND outcome <> 'introduced' ${stageId ? 'AND stage_id = ?' : ''}
-      ORDER BY id DESC
-    `).all(userId, ...(stageId ? [stageId] : [])) as Row[]
-    const knownByStage = new Map<string, Set<string>>()
-    const knowledge = store.sqlite.prepare('SELECT stage_id, knowledge_id FROM user_knowledge WHERE user_id = ?').all(userId) as { stage_id: string; knowledge_id: string }[]
-    for (const { stage_id, knowledge_id } of knowledge) {
-      const keys = knownByStage.get(stage_id) ?? new Set<string>()
-      keys.add(knowledge_id)
-      knownByStage.set(stage_id, keys)
-    }
-    const courses = new Map<string, Course | undefined>()
-    const questions = selectWeakness(rows.map(row => ({ ...row, question: JSON.parse(row.question) as StudyQuestion })), {
-      today: today(),
-      known: stage => knownByStage.get(stage) ?? new Set<string>(),
-      course: question => {
-        const key = question.stageId + '/' + question.version
-        if (!courses.has(key)) courses.set(key, getCourse(store, question.stageId, question.version))
-        return courses.get(key)
-      },
-    })
-    return { questions }
+    const { evidence, context } = weaknessData(store, request.user!.id, today(), stageId)
+    return { questions: selectWeakness(evidence, context) }
+  })
+  app.get('/api/study/warmup', authenticated, async (request, reply) => {
+    const input = warmupQuery.safeParse(request.query)
+    if (!input.success) return reply.code(400).send({ error: 'invalid_warmup_query' })
+    const { stageId, lessonId, version, slots } = input.data
+    const course = getCourse(store, stageId, version)
+    if (!course?.lessons.some(lesson => lesson.id === lessonId)) return reply.code(404).send({ error: 'lesson_not_found' })
+    if (course.lessons[0].id === lessonId) return { questions: [] }
+    const { evidence, context } = weaknessData(store, request.user!.id, today(), stageId)
+    return { questions: selectWarmup(evidence, context, stageId, course, lessonId, slots) }
   })
 }

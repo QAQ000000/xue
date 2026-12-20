@@ -42,6 +42,34 @@ async function drawGuide(page) {
   }
 }
 
+async function checkTraceFailure(page) {
+  const board = page.locator('.board svg')
+  const check = page.getByRole('button', { name: '检查书写', exact: true })
+  await board.scrollIntoViewIfNeeded()
+  const box = await board.boundingBox()
+  assert.ok(box)
+  assert.equal(await check.isEnabled(), false)
+  const point = { x: box.x + box.width / 2, y: box.y + box.height / 2 }
+  await page.mouse.click(point.x, point.y)
+  await check.click()
+  await page.getByText(/未通过.*请再描一次/).waitFor()
+  assert.equal(await check.isEnabled(), false)
+  await page.reload()
+  await page.getByRole('button', { name: '继续学习' }).click()
+  await page.getByText(/未通过.*请再描一次/).waitFor()
+  await board.scrollIntoViewIfNeeded()
+  const restored = await board.boundingBox()
+  assert.ok(restored)
+  await page.mouse.click(restored.x + restored.width / 2, restored.y + restored.height / 2)
+  await check.click()
+  await page.locator('.study-feedback').getByText(/未通过/).waitFor()
+  const saved = await savedRun(page, false, 'h01')
+  assert.equal(saved.failedTrace, 2)
+  const library = await (await page.request.get(new URL('/api/study/mistakes', page.url()).href)).json()
+  assert.equal(library.items.find(item => item.question.id === saved.feedback.question.id).failures, 2)
+  await page.getByRole('button', { name: '继续', exact: true }).click()
+}
+
 async function checkMobileRoad(page) {
   await page.waitForFunction(() => {
     const path = document.querySelector('.road path')
@@ -185,14 +213,22 @@ async function checkStudySounds(browser, base, phone) {
     })
     const registration = await page.request.post(base + '/api/auth/register', { data: { username: phone ? 'sounds_mobile' : 'sounds_desktop', password, nickname: '音效回归' } })
     assert.equal(registration.status(), 201, await registration.text())
-    const questions = ['e', 'i', 'a'].map(target => ({
+    const questions = ['e', 'a', 'o', 'i'].map(target => ({
       id: `h01:read:${target}:1`, stageId: 'hiragana', lessonId: 'h01', version: 0,
-      kind: 'read', knowledgeIds: [target], target, options: [target, 'o', 'u'],
+      kind: 'read', knowledgeIds: [target], target, options: [target, ...['a', 'o', 'u'].filter(item => item !== target)].slice(0, 3),
     }))
     questions.push({
       id: 'h01:listen:u:1', stageId: 'hiragana', lessonId: 'h01', version: 0,
       kind: 'listen', knowledgeIds: ['u'], target: 'u', options: ['u', 'o', 'a'],
+    }, {
+      id: 'h01:read:u:1', stageId: 'hiragana', lessonId: 'h01', version: 0,
+      kind: 'read', knowledgeIds: ['u'], target: 'u', options: ['u', 'o', 'a'],
     })
+    const trained = await page.request.post(base + '/api/events', { data: {
+      lessonId: 'h01', version: 0, activityType: 'word', correct: true,
+      knowledgeIds: ['a', 'i', 'u', 'e', 'o'], eventId: 'sounds-learned',
+    } })
+    assert.equal(trained.status(), 200, await trained.text())
     const saved = await page.request.put(base + '/api/study/session', { data: {
       scope: 'lesson:hiragana:h01', revision: 0, mutationId: 'sounds-start', session: newRun(questions, 'lesson'),
     } })
@@ -213,6 +249,15 @@ async function checkStudySounds(browser, base, phone) {
     assert.ok(timeline.at(-1).at - timeline.at(-2).at >= 240)
     assert.ok(await page.evaluate(() => window.studyDuckLevels.some(level => Math.abs(level - .6 * .22) < .0001)))
     await activate('继续')
+    const beforeReveal = (await events()).length
+    await activate('查看答案')
+    await page.getByText('已查看答案', { exact: true }).waitFor()
+    assert.deepEqual((await events()).slice(beforeReveal).map(event => event.name), ['incorrect'])
+    await activate('继续')
+    const beforeSkip = (await events()).length
+    await activate('跳过')
+    await page.locator('.lesson .big').getByText('い', { exact: true }).waitFor()
+    assert.deepEqual((await events()).slice(beforeSkip).map(event => event.name), ['incorrect'])
     await activate('o')
     await page.waitForFunction(() => window.studySoundEvents.some(event => event.name === 'い'))
     timeline = await events()
@@ -220,23 +265,15 @@ async function checkStudySounds(browser, base, phone) {
     assert.ok(timeline.at(-1).at - timeline.at(-2).at >= 390)
 
     await activate('继续')
-    await activate('o')
-    await activate('继续')
     await page.waitForFunction(() => window.studyPromptPlaying)
     await activate('お')
     await page.getByText('答错了', { exact: true }).waitFor()
     assert.equal(await page.evaluate(() => window.studyPromptPlaying), true)
     assert.deepEqual((await events()).filter(event => event.name !== 'click').map(event => event.name),
-      ['correct', 'え', 'incorrect', 'い', 'incorrect', 'う', 'incorrect'])
+      ['correct', 'え', 'incorrect', 'incorrect', 'incorrect', 'い', 'う', 'incorrect'])
     await activate('继续')
-    await activate('开始巩固')
-    const beforeReveal = (await events()).length
-    await activate('查看答案')
-    await page.getByText('已查看答案', { exact: true }).waitFor()
-    assert.deepEqual((await events()).slice(beforeReveal).map(event => event.name), ['incorrect'])
-    await activate('继续')
-    await activate('跳过')
-    await page.getByText('3 / 3', { exact: true }).waitFor()
+    assert.equal(await page.getByRole('button', { name: '开始巩固' }).count(), 0)
+    await page.getByText('6 / 6', { exact: true }).waitFor()
     const beforeFinalSkip = (await events()).length
     await activate('跳过')
     await page.getByRole('heading', { name: '本关完成！' }).waitFor()
@@ -246,22 +283,24 @@ async function checkStudySounds(browser, base, phone) {
     const finalCues = timeline.slice(beforeFinalSkip)
     assert.deepEqual(finalCues.map(event => event.name), ['incorrect', 'complete'])
     assert.ok(finalCues[1].at - finalCues[0].at >= 380)
-    assert.equal(timeline.filter(event => event.name === 'incorrect').length, 6)
+    assert.equal(timeline.filter(event => event.name === 'incorrect').length, 5)
     assert.equal(timeline.filter(event => event.name === 'complete').length, 1)
     assert.equal(await page.getByRole('navigation', { name: '主导航' }).count(), 0)
     assert.equal(await page.getByRole('button', { name: '日和首页' }).count(), 0)
     assert.equal(await page.getByRole('button', { name: '继续下一关' }).isVisible(), true)
     await activate('查看详情')
     const sheet = page.getByRole('dialog', { name: '学习详情' })
-    assert.equal(await sheet.getByText('待巩固 · 3 题').count(), 1)
+    assert.equal(await sheet.getByText(/待(?:巩固|复习)/).count(), 1)
     assert.equal(await sheet.getByText('使用提示').count(), 0)
+    assert.equal(await sheet.getByText('巩固轮次').count(), 0)
+    assert.equal(await sheet.getByRole('button', { name: '巩固剩余题目' }).count(), 0)
     assert.equal(await sheet.getByText('い', { exact: true }).count(), 1)
     assert.equal(await sheet.getByText('あ', { exact: true }).count(), 1)
     assert.equal(await sheet.getByText('う', { exact: true }).count(), 1)
     await activate('关闭详情')
     assert.equal(await page.locator('.study-result').evaluate(node => node.classList.contains('arriving')), false)
     const metrics = await page.locator('.metric strong').allTextContents()
-    assert.deepEqual(metrics.slice(0, 2), ['4', '25%'])
+    assert.deepEqual(metrics.slice(0, 2), ['6', '17%'])
     assert.match(metrics[2], /^\d+:\d{2}$/)
     for (const width of phone ? [390, 320] : [1366]) {
       await page.setViewportSize({ width, height: phone ? 720 : 900 })
@@ -277,14 +316,24 @@ async function checkStudySounds(browser, base, phone) {
     }
     if (phone) {
       await activate('继续下一关')
-      await page.locator('.lesson-progress[data-lesson-id="h02"]').waitFor()
+      await page.locator('.lesson-progress[data-lesson-id="h02"][data-placement="warmup"]').waitFor()
+      await checkMobileProgress(page)
       assert.equal(await page.evaluate(() => window.completionStopped), true)
+      const { question, session } = await activeQuestion(page, false, 'h02')
+      const warmups = session.queue.filter(item => item.placement === 'warmup')
+      assert.ok(warmups.length >= 1 && warmups.length <= 3)
+      assert.ok(warmups.every(item => [...item.knowledgeIds, ...item.options ?? []].every(key => ['a', 'i', 'u', 'e', 'o'].includes(key))))
+      const answer = await resolveAnswer(page, false, 'h02')
+      await page.locator('.lesson .option').filter({ hasNotText: new RegExp('^' + answer + '$') }).first().tap()
+      await page.getByText('答错了', { exact: true }).waitFor()
+      const failedWarmup = await savedRun(page, false, 'h02')
+      assert.equal(failedWarmup.stats.assessed, 0)
+      assert.equal(failedWarmup.stats.firstWrong, 0)
+      assert.equal(failedWarmup.reappearanceCandidates.length, 0)
+      assert.equal(failedWarmup.feedback.question.id, question.id)
+      assert.equal((await events()).filter(event => event.name === 'complete').length, 1)
     } else {
-      await activate('查看详情')
-      await activate('巩固剩余题目')
-      await page.getByRole('heading', { name: '看字选读音' }).waitFor()
-      assert.equal(new URL(page.url()).pathname, '/practice')
-      await activate('首页')
+      await activate('返回地图')
     }
 
     await page.reload()
@@ -362,6 +411,56 @@ async function checkStudyTimer(browser, base) {
   }
 }
 
+async function checkLegacyRound(browser, base) {
+  const page = await browser.newPage()
+  const scope = 'lesson:hiragana:h01'
+  try {
+    inspectErrors(page)
+    await page.addInitScript(() => {
+      window.startedSounds = 0
+      const start = AudioBufferSourceNode.prototype.start
+      AudioBufferSourceNode.prototype.start = function (...args) {
+        if (Math.round(this.buffer.duration * 1000) === 2370) window.startedSounds++
+        return start.apply(this, args)
+      }
+    })
+    const joined = await page.request.post(base + '/api/auth/register', {
+      data: { username: 'legacy_browser', password, nickname: '旧会话回归' },
+    })
+    assert.equal(joined.status(), 201, await joined.text())
+    const question = {
+      id: 'h01:read:e:1', stageId: 'hiragana', lessonId: 'h01', version: 0,
+      kind: 'read', knowledgeIds: ['e'], target: 'e', options: ['e', 'o'],
+    }
+    const previous = {
+      id: 'legacy-round', source: 'lesson', queue: [question], nextQueue: [], cursor: 0, round: 1, transition: true,
+      finished: false, stats: { firstCorrect: 1, firstWrong: 1, hints: 0, retryCorrect: 0, revealed: 0, skipped: 0, assessed: 2, pending: 0 },
+      pendingIds: [], hint: false, typed: '', matched: [], pairChoice: '', failedTrace: 0, feedback: null,
+    }
+    const save = await page.request.put(base + '/api/study/session', {
+      data: { scope, revision: 0, mutationId: 'legacy-start', session: previous, event: { question, outcome: 'incorrect',
+        round: 0, instanceId: '0-0', answer: 'o' } },
+    })
+    assert.equal(save.status(), 200, await save.text())
+    await page.goto(base)
+    await page.getByRole('button', { name: '继续学习', exact: true }).click()
+    await page.locator('.study-result').waitFor()
+    assert.equal(await page.locator('.study-result.arriving').count(), 0)
+    assert.deepEqual((await page.locator('.metric strong').allTextContents()).slice(0, 2), ['2', '50%'])
+    assert.equal(await page.evaluate(() => window.startedSounds), 0)
+    assert.equal(await page.getByRole('button', { name: '开始巩固' }).count(), 0)
+    const completed = await savedRun(page, false, 'h01')
+    assert.ok(completed.finished)
+    const { items } = await (await page.request.get(base + '/api/study/mistakes')).json()
+    assert.equal(items.find(item => item.question.id === question.id).errors, 1)
+    await page.reload()
+    await page.getByRole('button', { name: '再练一次', exact: true }).waitFor()
+    assert.equal(await page.evaluate(() => window.startedSounds), 0)
+  } finally {
+    await page.close()
+  }
+}
+
 async function checkWebKitSettings(base) {
   const browser = await webkit.launch()
   try {
@@ -425,37 +524,76 @@ async function checkSpellingKeyboard(page, textbox, answer) {
   await page.setViewportSize(viewport)
 }
 
-async function continueLesson(page, { exerciseMistakes = false, practice = false, lessonId = 'h01' } = {}) {
+async function continueLesson(page, { exerciseMistakes = false, practice = false, lessonId = 'h01', failFirstChoice = false } = {}) {
   let firstWrong = 0
   let retryWrong = false
-  let retried = false
   let revealed = false
   let skipped = false
-  let rounds = 0
+  let finalWrong = false
+  let intentionalMistake = false
   let normalTotal
+  let previousProgress = 0
+  const firstPositions = new Map()
+  const reappeared = new Set()
+  let originals = 0
+  const originalExercise = question => !question.placement && question.kind !== 'word' && question.kind !== 'sentence'
+  const starting = await savedRun(page, practice, lessonId)
+  for (const question of starting.queue.slice(0, starting.cursor)) {
+    if (originalExercise(question)) firstPositions.set(question.id, ++originals)
+    if (question.placement === 'reappearance') reappeared.add(question.id)
+  }
+  const row = page.locator('.lesson-progress')
   for (let index = 0; index < 120; index++) {
     if (await page.getByRole('button', { name: practice ? '返回练习' : '返回地图', exact: true }).count()) {
       if (exerciseMistakes) {
         assert.equal(firstWrong, 3)
         assert.ok(retryWrong)
         assert.ok(revealed && skipped)
-        assert.equal(rounds, 2)
+        assert.ok(finalWrong)
+        const run = await savedRun(page, false, lessonId)
+        assert.ok(run.finished)
+        assert.equal(run.stats.assessed, originals)
+        assert.equal(run.stats.firstWrong, 6, 'first trace failures and original mistakes count exactly once')
+        assert.equal(run.stats.revealed, 1)
+        assert.equal(run.stats.skipped, 1)
+        assert.equal(run.stats.firstCorrect, originals - 8)
+        assert.ok(reappeared.size <= Math.ceil(originals * 0.2))
+        assert.ok(!reappeared.has(revealed) && !reappeared.has(skipped))
+      }
+      if (failFirstChoice) assert.ok(intentionalMistake, 'practice included a deliberately incorrect answer')
+      if (practice) {
+        const run = await savedRun(page, practice, lessonId)
+        assert.ok(run.finished)
+        assert.equal(run.cursor, run.queue.length)
+        assert.equal(run.queue.length, normalTotal)
+        assert.ok(run.queue.every(item => !item.placement))
       }
       return
     }
-    const beginRound = page.getByRole('button', { name: '开始巩固', exact: true })
-    if (await beginRound.count()) {
-      retried = true
-      rounds++
-      await beginRound.click()
-      continue
-    }
+    assert.equal(await page.getByRole('button', { name: '开始巩固', exact: true }).count(), 0)
+    assert.equal(await page.getByText(/巩固第\s*\d+\s*轮/).count(), 0)
     const title = await page.locator('.lesson .card h1').innerText()
     assert.equal(await page.getByRole('button', { name: '看提示', exact: true }).count(), 0)
-    const progress = await page.locator('.lesson-progress small').innerText()
-    if (exerciseMistakes && !retried) {
-      normalTotal ??= progress.match(/\/\s*(\d+)/)?.[1]
-      assert.equal(progress.match(/\/\s*(\d+)/)?.[1], normalTotal)
+    const cursor = await row.getAttribute('data-cursor')
+    const progress = await row.locator('progress').evaluate(bar => ({ value: bar.value, max: bar.max }))
+    normalTotal ??= progress.max
+    assert.equal(progress.max, normalTotal)
+    assert.ok(progress.value >= previousProgress, 'lesson progress should never go backwards')
+    assert.ok(progress.value < progress.max, 'the progress bar cannot finish before the study run')
+    previousProgress = progress.value
+    const { question, course, session } = await activeQuestion(page, practice, lessonId)
+    const repeated = question.placement === 'reappearance'
+    const assessed = originalExercise(question)
+    if (repeated) {
+      assert.equal(await row.getAttribute('data-placement'), 'reappearance')
+      assert.ok(!reappeared.has(question.id), 'each original question can only reappear once')
+      assert.ok(originals - firstPositions.get(question.id) >= 3)
+      reappeared.add(question.id)
+      const original = session.queue.find(item => item.id === question.id && !item.placement)
+      if (question.options?.length > 1 && original?.options) assert.notDeepEqual(question.options, original.options)
+    } else if (assessed) {
+      originals++
+      firstPositions.set(question.id, originals)
     }
     if (title === '跟着描一描' || title === '先认识这个假名') {
       await page.locator('.board svg').scrollIntoViewIfNeeded()
@@ -474,38 +612,45 @@ async function continueLesson(page, { exerciseMistakes = false, practice = false
     } else if (title === '把假名和读音配成对') {
       const chars = page.locator('.lesson .center').nth(0).getByRole('button')
       const readings = page.locator('.lesson .center').nth(1).getByRole('button')
-      const { question, course } = await activeQuestion(page, practice, lessonId)
       const count = await chars.count()
       for (let pair = 0; pair < count; pair++) {
         await chars.nth(pair).click()
         await readings.and(page.getByRole('button', { name: course.kana[question.keys[pair]][1], exact: true })).click()
       }
     } else if (await page.locator('.lesson .option').count()) {
-      const answer = await resolveAnswer(page, practice, lessonId)
+      const answer = course.kana[question.target][question.kind === 'read' ? 1 : 0]
       const options = page.locator('.lesson .option')
-      if (exerciseMistakes && ((!retried && firstWrong < 3) || (retried && !retryWrong))) {
+      const final = session.cursor + 1 === session.queue.length
+      if ((exerciseMistakes && ((assessed && (firstWrong < 3 || final)) || (repeated && !retryWrong)))
+          || (failFirstChoice && !intentionalMistake)) {
         const wrong = options.filter({ hasNotText: new RegExp('^' + answer + '$') }).first()
         await wrong.click()
         await page.getByText('答错了', { exact: false }).waitFor()
-        if (retried) {
+        intentionalMistake = true
+        if (repeated) {
           retryWrong = true
           const before = await options.allTextContents()
           await page.reload()
           await page.getByRole('button', { name: '继续学习' }).click()
           await page.locator('.study-feedback').getByText('答错了', { exact: true }).waitFor()
-          assert.equal(await page.locator('.lesson-progress small').innerText(), progress)
+          assert.equal(await row.getAttribute('data-cursor'), cursor)
+          assert.equal(await row.getAttribute('data-placement'), 'reappearance')
+          assert.deepEqual(await row.locator('progress').evaluate(bar => ({ value: bar.value, max: bar.max })), progress)
           assert.deepEqual(await options.allTextContents(), before)
-        } else firstWrong++
+        } else if (final && exerciseMistakes) {
+          finalWrong = true
+          assert.ok(await page.getByRole('button', { name: '完成', exact: true }).isVisible())
+        } else if (exerciseMistakes) firstWrong++
         const library = await (await page.request.get(new URL('/api/study/mistakes', page.url()).href)).json()
         assert.ok(library.items.some(item => item.errors > 0), 'mistake persists before advancing')
-      } else if (exerciseMistakes && rounds === 1 && !revealed) {
+      } else if (exerciseMistakes && assessed && !revealed) {
         await page.getByRole('button', { name: '查看答案', exact: true }).click()
         await page.getByText('已查看答案', { exact: true }).waitFor()
-        revealed = true
-      } else if (exerciseMistakes && rounds === 1 && !skipped) {
+        revealed = question.id
+      } else if (exerciseMistakes && assessed && !skipped) {
         await page.getByRole('button', { name: '跳过', exact: true }).click()
-        await page.waitForFunction(value => document.querySelector('.lesson-progress small')?.textContent !== value, progress)
-        skipped = true
+        await page.waitForFunction(value => document.querySelector('.lesson-progress')?.dataset.cursor !== value, cursor)
+        skipped = question.id
         continue
       } else {
         await options.and(page.getByRole('button', { name: answer, exact: true })).click()
@@ -513,19 +658,24 @@ async function continueLesson(page, { exerciseMistakes = false, practice = false
     }
     const next = page.getByRole('button', { name: /^(继续|完成)$/ }).last()
     await next.click()
-    await page.waitForFunction(value => document.querySelector('.lesson-progress small')?.textContent !== value, progress)
+    await page.waitForFunction(value => document.querySelector('.lesson-progress')?.dataset.cursor !== value, cursor)
   }
   assert.fail('Lesson exceeded the expected number of steps')
 }
 
-async function activeQuestion(page, practice, lessonId) {
+async function savedRun(page, practice, lessonId) {
   const scope = practice ? 'practice' : 'lesson:hiragana:' + lessonId
   const { session } = await (await page.request.get(new URL('/api/study/session?scope=' + encodeURIComponent(scope), page.url()).href)).json()
   assert.ok(session, 'active study session missing')
+  return session
+}
+
+async function activeQuestion(page, practice, lessonId) {
+  const session = await savedRun(page, practice, lessonId)
   const question = session.queue[session.cursor]
   assert.ok(question, 'current question missing')
   const course = await (await page.request.get(new URL('/api/courses/' + question.stageId + '?version=' + question.version, page.url()).href)).json()
-  return { question, course }
+  return { question, course, session }
 }
 
 async function resolveAnswer(page, practice, lessonId) {
@@ -568,6 +718,7 @@ try {
   await checkStudySounds(browser, base)
   await checkStudySounds(browser, base, devices['Pixel 7'])
   await checkStudyTimer(browser, base)
+  await checkLegacyRound(browser, base)
   if (process.env.HIYORI_TEST_WEBKIT === '1') await checkWebKitSettings(base)
   await checkMapStates(browser, base)
   const desktop = await browser.newContext({ viewport: { width: 1366, height: 900 } })
@@ -669,6 +820,8 @@ try {
   await page.getByRole('button', { name: '继续学习' }).click()
   assert.equal((await previousCourse).status(), 200)
   await page.locator('.lesson-progress').getByText(/^2 \/ /).waitFor()
+  await checkTraceFailure(page)
+  await page.locator('.lesson-progress').getByText(/^3 \/ /).waitFor()
   await continueLesson(page, { exerciseMistakes: true })
   await page.getByRole('heading', { name: /本关完成|闯关成功|完美通关/ }).waitFor()
   await page.getByText(/首次正确率/).waitFor()
@@ -695,9 +848,15 @@ try {
   await phone.getByRole('button', { name: /查看错题/ }).click()
   await phone.getByRole('heading', { name: '错题库', exact: true }).waitFor()
   assert.equal(await phone.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true)
+  await phone.getByRole('button', { name: '练习本页错题' }).click()
+  await phone.locator('.lesson-progress').waitFor()
+  await continueLesson(phone, { practice: true, failFirstChoice: true })
+  await phone.getByRole('heading', { name: '复习完成！' }).waitFor()
+  assert.equal((await savedRun(phone, true)).source, 'mistakes')
   await phone.goto(base + '/practice')
   await phone.getByRole('button', { name: /开始强化/ }).click()
-  await continueLesson(phone, { practice: true })
+  await phone.locator('.lesson-progress').waitFor()
+  await continueLesson(phone, { practice: true, failFirstChoice: true })
   await phone.getByRole('heading', { name: /练习完成|强化完成/ }).waitFor()
   const { session: reinforcement } = await (await phone.request.get(base + '/api/study/session?scope=practice')).json()
   assert.equal(reinforcement.source, 'weakness')

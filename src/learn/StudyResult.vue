@@ -4,9 +4,9 @@ import type { StudyRun } from './study-run'
 import StudyCelebration from './StudyCelebration.vue'
 
 const props = defineProps<{
-  run: StudyRun; stageCompleted: boolean; next: boolean; busy: boolean; canReview: boolean; pendingLabels: string[]
+  run: StudyRun; stageCompleted: boolean; next: boolean; busy: boolean; celebrate: boolean; pendingLabels: string[]
 }>()
-const emit = defineEmits<{ next: []; back: []; review: [] }>()
+const emit = defineEmits<{ next: []; back: [] }>()
 const stats = computed(() => props.run.stats)
 const perfect = computed(() => stats.value.assessed > 0 && stats.value.firstCorrect === stats.value.assessed && !stats.value.pending)
 const mode = computed(() => {
@@ -23,8 +23,9 @@ const accuracy = computed(() => stats.value.assessed ? Math.round(stats.value.fi
 const seconds = computed(() => typeof props.run.activeMs === 'number' ? Math.floor(props.run.activeMs / 1000) : null)
 const detailRows = computed(() => [
   ['首次独立答对', stats.value.assessed ? `${stats.value.firstCorrect} / ${stats.value.assessed}` : 0],
-  ['首次错误', stats.value.firstWrong], ['使用提示', stats.value.hints], ['重练答对', stats.value.retryCorrect],
-  ['查看答案', stats.value.revealed], ['主动跳过', stats.value.skipped], ['巩固轮次', props.run.round],
+  ['首次错误', stats.value.firstWrong], ['使用提示', stats.value.hints],
+  ['关内重现答对', stats.value.reappearanceCorrect],
+  ['查看答案', stats.value.revealed], ['主动跳过', stats.value.skipped],
 ].filter(([, value]) => value))
 const back = computed(() => props.run.source === 'lesson' ? '返回地图' : '返回练习')
 const heading = ref<HTMLElement>()
@@ -54,16 +55,11 @@ function timeText(value: number | null) {
   return `${Math.floor(count / 60)}:${String(count % 60).padStart(2, '0')}`
 }
 
-function review() {
-  sheet.value?.close()
-  emit('review')
-}
-
 onMounted(() => {
   heading.value?.focus({ preventScroll: true })
   motion = matchMedia('(prefers-reduced-motion: reduce)')
   motion.addEventListener('change', onMotionChange)
-  if (motion.matches) return
+  if (motion.matches || !props.celebrate) return
   const start = performance.now()
   entrance.value = true
   progress.value = 0
@@ -124,9 +120,8 @@ onBeforeUnmount(() => {
           <div v-for="[label, value] in detailRows" :key="label"><dt>{{ label }}</dt><dd>{{ value }}</dd></div>
         </dl>
         <div v-if="stats.pending" class="result-pending">
-          <h3>待巩固 · {{ stats.pending }} 题</h3>
+          <h3>待复习 · {{ stats.pending }} 题</h3>
           <ul v-if="pendingLabels.length"><li v-for="label in pendingLabels" :key="label" lang="ja">{{ label }}</li></ul>
-          <button v-if="canReview" type="button" class="primary" :disabled="busy" @click="review">巩固剩余题目</button>
         </div>
       </div>
     </dialog>

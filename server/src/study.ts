@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
 import { stableId } from '../../src/shared/course.js'
+import { knowledgeBeforeLesson, leadingReviews, matchesReview, validWarmupQuestion } from '../../src/shared/review.js'
 import { requireUser } from './auth.js'
 import { getCourse } from './course.js'
 import { migrate, type AppDb } from './db.js'
@@ -17,6 +18,7 @@ const question = z.object({
   target: stableId.optional(), options: z.array(stableId).max(100).optional(),
   word: stableId.optional(), prompt: z.string().max(240).optional(), key: stableId.optional(),
   keys: z.array(stableId).max(100).optional(), supplement: z.boolean().optional(),
+  placement: z.enum(['warmup', 'reappearance']).optional(),
 })
 const event = z.object({
   question, outcome: outcomes, round: counter, answer: z.string().max(512).optional(),
@@ -26,6 +28,7 @@ const event = z.object({
 const stats = z.object({
   firstCorrect: counter, firstWrong: counter, hints: counter, retryCorrect: counter,
   revealed: counter, skipped: counter, assessed: counter, pending: counter,
+  reappearanceCorrect: counter.optional(), legacyAssisted: counter.optional(),
 }).passthrough()
 const activeTime = z.object({ scope, id: token, activeMs: counter })
 const session = z.object({
@@ -34,6 +37,10 @@ const session = z.object({
   pendingQuestions: z.array(question).max(5000).optional(), activeMs: counter.optional(),
   cursor: counter.optional(), round: counter.optional(), transition: z.boolean().optional(),
   hint: z.boolean().optional(), feedback: event.nullable().optional(), failedTrace: z.number().int().min(0).max(2).optional(),
+  format: z.literal(2).optional(),
+  total: counter.optional(), exercisesCompleted: counter.optional(),
+  reappearanceLimit: counter.optional(), reappearances: counter.optional(),
+  reappearanceCandidates: z.array(z.object({ question, after: counter })).max(5000).optional(),
 }).passthrough()
 const mutation = z.object({ scope, revision: counter, mutationId: token, session, event: event.optional(), complete: z.boolean().optional(), restart: z.boolean().optional() })
 const status = z.enum(['pending', 'consolidating', 'mastered'])
@@ -75,6 +82,9 @@ export function registerStudy(app: FastifyInstance, store: AppDb, today: () => s
       user_id INTEGER PRIMARY KEY REFERENCES users(id), auto_pronounce INTEGER NOT NULL CHECK (auto_pronounce IN (0, 1))
     );
   `)
+  migrate(sqlite, 4, `
+    ALTER TABLE study_attempt_events ADD COLUMN immediate_retry INTEGER CHECK (immediate_retry IN (0, 1));
+  `)
   const authenticated = { preHandler: requireUser }
   const selectSession = sqlite.prepare('SELECT revision, session FROM study_attempt_sessions WHERE user_id = ? AND scope = ?')
   const getSession = (user: number, key: string) => {
@@ -107,7 +117,9 @@ export function registerStudy(app: FastifyInstance, store: AppDb, today: () => s
     if (main !== (change.session.source === 'lesson') || Boolean(change.complete) !== change.session.finished) {
       return reply.code(400).send({ error: 'invalid_study_scope' })
     }
-    const questionRefs = [...change.session.queue, ...change.session.nextQueue ?? [], ...change.session.pendingQuestions ?? [], ...(change.event ? [change.event.question] : [])]
+    const questionRefs = [...change.session.queue, ...change.session.nextQueue ?? [], ...change.session.pendingQuestions ?? [],
+      ...change.session.reappearanceCandidates?.map(item => item.question) ?? [],
+      ...(change.session.feedback ? [change.session.feedback.question] : []), ...(change.event ? [change.event.question] : [])]
     if (change.session.cursor !== undefined &&
       (change.session.finished ? change.session.cursor !== change.session.queue.length : change.session.cursor >= change.session.queue.length)) {
       return reply.code(400).send({ error: 'invalid_study_cursor' })
@@ -116,12 +128,25 @@ export function registerStudy(app: FastifyInstance, store: AppDb, today: () => s
     if (main && (version === undefined || questionRefs.some(item => item.version !== version))) {
       return reply.code(400).send({ error: 'invalid_study_version' })
     }
+    const warmups = change.session.queue.filter(item => item.placement === 'warmup')
+    if (warmups.length > 3 || warmups.some((item, index) => item !== change.session.queue[index]) ||
+      (!main && questionRefs.some(item => item.placement)) ||
+      (change.event?.question.placement && !change.session.queue.some(item =>
+        item.id === change.event?.question.id && item.placement === change.event.question.placement)) ||
+      (change.event?.question.placement && change.event.round !== Number(change.event.question.placement === 'reappearance'))) {
+      return reply.code(400).send({ error: 'invalid_study_placement' })
+    }
     const courses = new Map<string, ReturnType<typeof getCourse>>()
+    const learned = warmups.length ? new Set(sqlite.prepare(
+      'SELECT knowledge_id FROM user_knowledge WHERE user_id=? AND stage_id=?',
+    ).pluck().all(user, stage) as string[]) : undefined
+    let oldKnowledge: Set<string> | undefined
     for (const item of questionRefs) {
       const key = item.stageId + '/' + item.version
       if (!courses.has(key)) courses.set(key, getCourse(store, item.stageId, item.version))
       const course = courses.get(key)
-      if ((main && (stage !== item.stageId || lesson !== item.lessonId)) || !course?.lessons.some(entry => entry.id === item.lessonId) ||
+      const warmup = item.placement === 'warmup'
+      if ((main && (stage !== item.stageId || (!warmup && lesson !== item.lessonId))) || !course?.lessons.some(entry => entry.id === item.lessonId) ||
         !item.knowledgeIds.every(id => id.startsWith('word/') ? Object.hasOwn(course.words, id.slice(5)) : Object.hasOwn(course.kana, id)) ||
         ![item.target, ...item.options ?? [], ...item.keys ?? []].every(id => !id || Object.hasOwn(course.kana, id)) ||
         (item.word && !Object.hasOwn(course.words, item.word)) ||
@@ -130,6 +155,15 @@ export function registerStudy(app: FastifyInstance, store: AppDb, today: () => s
           : item.key && !Object.hasOwn(['input', 'word'].includes(item.kind) ? course.words : course.kana, item.key))) {
         return reply.code(400).send({ error: 'invalid_study_question' })
       }
+      if (warmup) {
+        const active = course.lessons.find(entry => entry.id === lesson)
+        const origin = course.lessons.findIndex(entry => entry.id === item.lessonId)
+        if (!active || !learned || (origin >= course.lessons.indexOf(active) &&
+          (item.lessonId !== lesson || !leadingReviews(active).some(review => matchesReview(item, review)))) ||
+          !validWarmupQuestion(item, course, oldKnowledge ??= knowledgeBeforeLesson(course, lesson, learned))) {
+          return reply.code(400).send({ error: 'invalid_study_question' })
+        }
+      }
     }
     const result = sqlite.transaction(() => {
       const existing = getSession(user, change.scope)
@@ -137,7 +171,8 @@ export function registerStudy(app: FastifyInstance, store: AppDb, today: () => s
       const replaced = existing.session && existing.session.id !== change.session.id
       if (existing.revision !== change.revision || (replaced && !(change.restart && existing.session.finished)) ||
         (existing.session?.finished && !replaced)) return null
-      if (!replaced && existing.session && main && existing.session.queue[0]?.version !== version) return null
+      if (!replaced && existing.session && ((main && existing.session.queue[0]?.version !== version) ||
+        (existing.session.format === 2 && change.session.format !== 2))) return null
       if (!replaced && existing.session?.activeMs !== undefined) {
         change.session.activeMs = Math.max(change.session.activeMs ?? 0, existing.session.activeMs)
       }
@@ -145,13 +180,13 @@ export function registerStudy(app: FastifyInstance, store: AppDb, today: () => s
       const day = today()
       if (change.event) recordEvent(user, change, change.event, now, day)
       if (change.complete && main) {
-        const { firstCorrect } = change.session.stats
+        const { firstCorrect, legacyAssisted = 0 } = change.session.stats
         const { assisted } = sqlite.prepare(`SELECT count(*) AS assisted FROM study_attempt_events
-          WHERE user_id=? AND attempt_id=? AND round=0 AND outcome='hint_correct'`).get(user, change.session.id) as { assisted: number }
+          WHERE user_id=? AND attempt_id=? AND source='lesson' AND round=0 AND outcome='hint_correct'`).get(user, change.session.id) as { assisted: number }
         sqlite.prepare(`INSERT INTO lesson_progress (user_id,stage_id,lesson_id,completed,current_activity,independent_correct,assisted_correct,version,session,updated_at)
           VALUES (?,?,?,1,0,?,?,?,NULL,?) ON CONFLICT(user_id,stage_id,lesson_id) DO UPDATE SET completed=1,session=NULL,
           independent_correct=max(independent_correct,excluded.independent_correct), assisted_correct=max(assisted_correct,excluded.assisted_correct),
-          version=excluded.version,updated_at=excluded.updated_at`).run(user, stage, lesson, firstCorrect, assisted, version, now)
+          version=excluded.version,updated_at=excluded.updated_at`).run(user, stage, lesson, firstCorrect, assisted + legacyAssisted, version, now)
       }
       const revision = existing.revision + 1
       sqlite.prepare(`INSERT INTO study_attempt_sessions VALUES (?,?,?,?)
@@ -167,13 +202,18 @@ export function registerStudy(app: FastifyInstance, store: AppDb, today: () => s
   function recordEvent(user: number, change: z.infer<typeof mutation>, entry: z.infer<typeof event>, now: string, day: string) {
     const item = entry.question
     const key = [user, item.stageId, item.lessonId, item.id] as const
+    if (entry.outcome === 'trace_failed' && sqlite.prepare(`SELECT 1 FROM study_attempt_events
+      WHERE user_id=? AND attempt_id=? AND instance_id=? AND outcome='trace_failed' AND coalesce(immediate_retry,0)=?`)
+      .get(user, change.session.id, entry.instanceId, Number(!!entry.immediateRetry))) return
     const stored = sqlite.prepare(`INSERT OR IGNORE INTO study_attempt_events
-      (user_id,scope,attempt_id,instance_id,stage_id,lesson_id,question_id,version,kind,source,outcome,round,question,answer,expected,score,created_at,day)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(user, change.scope, change.session.id, entry.instanceId, item.stageId, item.lessonId, item.id,
-      item.version, item.kind, change.session.source, entry.outcome, entry.round, JSON.stringify(item), entry.answer ?? null, entry.expected ?? null, entry.score ?? null, now, day)
+      (user_id,scope,attempt_id,instance_id,stage_id,lesson_id,question_id,version,kind,source,outcome,round,question,answer,expected,score,created_at,day,immediate_retry)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(user, change.scope, change.session.id, entry.instanceId, item.stageId, item.lessonId, item.id,
+      item.version, item.kind, item.placement === 'warmup' ? 'warmup' : change.session.source, entry.outcome, entry.round,
+      JSON.stringify(item), entry.answer ?? null, entry.expected ?? null, entry.score ?? null, now, day,
+      change.session.format === 2 ? Number(!!entry.immediateRetry) : null)
     if (!stored.changes) return
     const outcome: Outcome = entry.outcome
-    if (outcome === 'introduced' || (item.kind === 'trace' && ['correct','hint_correct','skipped','revealed'].includes(outcome))) {
+    if (item.placement !== 'warmup' && (outcome === 'introduced' || (item.kind === 'trace' && ['correct','hint_correct','skipped','revealed'].includes(outcome)))) {
       const learn = sqlite.prepare('INSERT OR IGNORE INTO user_knowledge (user_id,stage_id,knowledge_id,learned_at) VALUES (?,?,?,?)')
       for (const id of item.knowledgeIds) learn.run(user, item.stageId, id, now)
     }
@@ -196,6 +236,7 @@ export function registerStudy(app: FastifyInstance, store: AppDb, today: () => s
     const skips = Number(outcome === 'skipped')
     const reveals = Number(outcome === 'revealed')
     const failures = Number(outcome === 'trace_failed')
+    const { placement: _placement, ...mistakeQuestion } = item
     sqlite.prepare(`INSERT INTO study_mistakes
       (user_id,stage_id,lesson_id,question_id,question,last_answer,expected,errors,hints,skips,reveals,failures,first_error_at,last_error_at,last_success_day)
       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,NULL) ON CONFLICT(user_id,stage_id,lesson_id,question_id) DO UPDATE SET
@@ -203,7 +244,7 @@ export function registerStudy(app: FastifyInstance, store: AppDb, today: () => s
       errors=errors+excluded.errors,hints=hints+excluded.hints,skips=skips+excluded.skips,reveals=reveals+excluded.reveals,
       failures=failures+excluded.failures,last_error_at=excluded.last_error_at,status='pending',streak=0,
       last_success_day=CASE WHEN last_success_day=? THEN last_success_day ELSE NULL END`)
-      .run(...key, JSON.stringify(item), outcome === 'hint_correct' ? null : entry.answer ?? null, entry.expected ?? null,
+      .run(...key, JSON.stringify(mistakeQuestion), outcome === 'hint_correct' ? null : entry.answer ?? null, entry.expected ?? null,
         errors,hints,skips,reveals,failures,now,now,day)
   }
 

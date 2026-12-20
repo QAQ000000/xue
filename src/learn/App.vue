@@ -12,7 +12,9 @@ import { hasStandalonePronunciation } from '../shared/pronunciation'
 import { handwritingGrade, HANDWRITING_PASS } from '../shared/handwriting'
 import type { StudyEvent, StudyOutcome, StudyQuestion, StudySource } from '../shared/study'
 import { expectedAnswer, restoreLegacy, studyQuestions } from './study-questions'
-import { mutationToken, newRun, nextQuestion, recordOutcome, shuffleQuestion, type StudyRun } from './study-run'
+import { isLastQuestion as lastQuestion, mutationToken, newRun, nextQuestion, progress as runProgress, recordOutcome,
+  restoreStudyRun, shuffleQuestion, type SavedStudyRun, type StudyRun } from './study-run'
+import { addLessonWarmup } from './lesson-queue'
 import PracticePage from './PracticePage.vue'
 import { usePronunciation } from './use-pronunciation'
 import { useStudySounds } from './use-study-sounds'
@@ -43,6 +45,7 @@ const courseVersions = ref<Record<string, Course>>({})
 const lesson = ref<Lesson>()
 const run = ref<StudyRun>()
 const result = computed(() => run.value?.finished)
+const celebrationId = ref<string>()
 const stageCompleted = ref(false)
 const launchAfterLogin = ref<string>()
 const registering = ref(false)
@@ -123,7 +126,8 @@ const resultPendingLabels = computed(() => [...new Set(run.value?.pendingQuestio
     return label ? [label] : []
   })
 }) ?? [])])
-const isLastQuestion = computed(() => run.value && run.value.cursor + 1 === run.value.queue.length && !run.value.nextQueue.length)
+const isLastQuestion = computed(() => run.value && lastQuestion(run.value))
+const lessonProgress = computed(() => run.value ? runProgress(run.value) : { value: 0, max: 1 })
 const excludedChoice = computed(() => run.value?.hint && quiz.value && quiz.value.options.length > 2
   ? quiz.value.options.find(choice => choice !== quiz.value?.target) : undefined)
 const hintText = computed(() => {
@@ -138,19 +142,6 @@ const feedbackLabel = computed(() => {
   if (entry.score !== undefined) return entry.score + ' 分 · ' + handwritingGrade(entry.score)
   return { correct: '答对了！', incorrect: '答错了', hint_correct: '借助提示答对', hint_incorrect: '借助提示后仍答错',
     revealed: '已查看答案', skipped: '已跳过', introduced: '', hint: '', trace_failed: '未通过' }[entry.outcome]
-})
-const retryGuidance = computed(() => {
-  const entry = feedback.value
-  if (!entry || !run.value?.round || !['incorrect', 'hint_incorrect', 'trace_failed'].includes(entry.outcome)) return ''
-  switch (entry.question.kind) {
-    case 'trace': return '先看一遍笔顺，再沿着范字慢慢描。'
-    case 'listen':
-    case 'read': return '重听正确读音，同时看一眼对应的假名。'
-    case 'input': return '对照正确拼写，把单词分成一拍一拍来读。'
-    case 'pair': return '对照正确配对，先记住容易混淆的一组。'
-    case 'beat': return '重听整词，按题目给出的位置数拍。'
-    default: return ''
-  }
 })
 const answerLabel = computed(() => {
   const answer = feedback.value?.answer ?? ''
@@ -268,7 +259,7 @@ function stepFromStudy(question: StudyQuestion): Step {
   return { kind: question.kind, target: question.target!, options: question.options ?? [], word: question.word, prompt: question.prompt }
 }
 
-type SavedStudy = { revision: number; session: StudyRun | null }
+type SavedStudy = { revision: number; session: SavedStudyRun | null }
 const studyUrl = '/api/study/session'
 
 function versionKey(item: StudyQuestion) { return item.stageId + '/' + item.version }
@@ -286,7 +277,7 @@ function readStudy(scope: string) {
   return api<SavedStudy>(studyUrl + '?scope=' + encodeURIComponent(scope))
 }
 
-async function persist(next: StudyRun, event?: StudyEvent, restart = false) {
+async function persist(next: StudyRun, event?: StudyEvent, restart = false, celebrate = false) {
   const scope = studyScope.value
   next.activeMs = studyTime.read(next.id) ?? next.activeMs
   const payload = {
@@ -303,7 +294,8 @@ async function persist(next: StudyRun, event?: StudyEvent, restart = false) {
       saved = await readStudy(scope)
       if (saved.session) await prepareCourses([...saved.session.queue, ...saved.session.pendingQuestions ?? []])
       studyRevision.value = saved.revision
-      run.value = saved.session ?? undefined
+      const restored = saved.session && restoreStudyRun(saved.session)
+      run.value = restored && (!restored.finished || saved.session?.finished) ? restored : undefined
       throw cause
     } else throw cause
   }
@@ -314,28 +306,30 @@ async function persist(next: StudyRun, event?: StudyEvent, restart = false) {
     stageCompleted.value = !!currentLesson && !next.supplement && !completed.value.includes(currentLesson.id) &&
       !!course.value?.lessons.length && course.value.lessons.every(item => item.id === currentLesson.id || completed.value.includes(item.id))
   }
-  run.value = saved.session ?? undefined
+  if (saved.session?.id === next.id && saved.session.finished && celebrate) celebrationId.value = next.id
+  run.value = saved.session ? restoreStudyRun(saved.session) : undefined
 }
 
 async function startPractice(source: Exclude<StudySource, 'lesson'>, questions?: StudyQuestion[]) {
   await perform(async () => {
     const saved = await readStudy('practice')
     const resume = saved.session && !saved.session.finished ? saved.session : null
-    const next = resume ?? (questions ? newRun(questions.map(item => shuffleQuestion(item)), source) : null)
-    if (!next || next.finished || !next.queue.length) return
+    const next = resume ? restoreStudyRun(resume)
+      : questions ? newRun(questions.map(item => shuffleQuestion({ ...item, placement: undefined })), source) : null
+    if (!next?.queue.length) return
     await prepareCourses([...next.queue, ...next.pendingQuestions ?? []])
     studyScope.value = 'practice'
     studyRevision.value = saved.revision
     lesson.value = undefined
-    if (resume) run.value = resume
-    else await persist(next, undefined, true)
+    if (resume?.format === 2) run.value = next
+    else await persist(next, undefined, !resume)
     window.scrollTo(0, 0)
   })
 }
 
 function playCurrent(manual = false) {
   const item = current.value
-  if (!item || run.value?.transition || (!manual && (feedback.value || (item.kind !== 'listen' && !autoPronounce.value)))) return
+  if (!item || (!manual && (feedback.value || (item.kind !== 'listen' && !autoPronounce.value)))) return
   if (item.kind === 'trace') {
     const value = glyph(item.key)
     if (hasStandalonePronunciation(value)) speakKana(item.key, manual)
@@ -343,7 +337,9 @@ function playCurrent(manual = false) {
       const data = activeCourse.value
       const id = question.value?.lessonId
       const context = data?.lessons.find(item => item.id === id)?.activities.find(item =>
-        item.type === 'word' && data.words[item.word]?.reading.includes(value) && (run.value?.source === 'lesson' || progress.value.knowledgeByStage[question.value!.stageId]?.includes('word/' + item.word)))
+        item.type === 'word' && data.words[item.word]?.reading.includes(value) &&
+        ((run.value?.source === 'lesson' && question.value?.placement !== 'warmup') ||
+          progress.value.knowledgeByStage[question.value!.stageId]?.includes('word/' + item.word)))
       if (context?.type === 'word') speakWord(context.word, manual)
       else if (manual) audioNote.value = '这个字形在词中练读。'
     }
@@ -410,6 +406,7 @@ function showTab(page: Tab) {
   tab.value = page
   error.value = ''
   run.value = undefined
+  celebrationId.value = undefined
   lesson.value = undefined
   if (page === 'practice') void Promise.all([loadPracticeData(), reloadStudyOverview()]).catch(cause => { error.value = describeError(cause) })
   if (page === 'home') void reloadStudyOverview().catch(cause => { error.value = describeError(cause) })
@@ -466,43 +463,30 @@ async function start(id: string, supplement = false) {
     const data = version === latest.version ? latest : await api<Course>('/api/courses/' + stageId.value + '?version=' + version)
     const active = data.lessons.find(entry => entry.id === id)
     if (!active) throw new ApiError(404, 'lesson_not_found')
-    const steps = supplement ? supplementSteps(data, active, known.value) : buildSteps(data, active, known.value)
-    const next = resume ?? (previous?.session?.steps?.length
-      ? restoreLegacy(previous.session, stageId.value, id, version)
-      : newRun(studyQuestions(steps, stageId.value, id, version), 'lesson', supplement))
+    let next: StudyRun
+    let legacyEvent: StudyEvent | undefined
+    if (resume) next = restoreStudyRun(resume)
+    else if (previous?.session?.steps?.length) {
+      next = restoreLegacy(previous.session, stageId.value, id, version)
+      legacyEvent = next.feedback ?? undefined
+      if (legacyEvent) legacyEvent.expected = expectedAnswer(legacyEvent.question, data)?.slice(0, 512)
+    } else {
+      const steps = supplement ? supplementSteps(data, active, known.value) : buildSteps(data, active, known.value)
+      const originals = studyQuestions(steps, stageId.value, id, version)
+      const queue = supplement || previous?.completed ? originals : await addLessonWarmup(originals, data, active, stageId.value, known.value)
+      next = newRun(queue, 'lesson', supplement)
+    }
     if (!next.queue.length) return
     courseVersions.value[stageId.value + '/' + version] = data
     studyScope.value = scope
     studyRevision.value = saved.revision
     lesson.value = active
-    if (resume) run.value = resume
-    else {
-      if (next.feedback) next.feedback.expected = expectedAnswer(next.feedback.question, data)?.slice(0, 512)
-      await persist(next, next.feedback ?? undefined, true)
-    }
-    if (!activeLessons.value.includes(stageId.value + '/' + id)) activeLessons.value.push(stageId.value + '/' + id)
+    if (resume?.format === 2) run.value = next
+    else await persist(next, legacyEvent, !resume)
+    if (next.finished) await loadProfile()
+    else if (!activeLessons.value.includes(stageId.value + '/' + id)) activeLessons.value.push(stageId.value + '/' + id)
     window.scrollTo(0, 0)
   })
-}
-
-async function reviewResult() {
-  if (busy.value || !run.value) return
-  const questions = run.value.pendingQuestions
-  if (questions?.length) {
-    go('practice')
-    await startPractice('mistakes', questions)
-    return
-  }
-  if (!lesson.value) return
-  const id = lesson.value.id
-  try {
-    const entries = await api<{ items: { question: StudyQuestion; status: string }[] }>('/api/study/mistakes?pageSize=100&stageId=' + stageId.value + '&lessonId=' + id)
-    const questions = entries.items.filter(item => item.status !== 'mastered').map(item => item.question)
-    if (questions.length) {
-      go('practice')
-      await startPractice('mistakes', questions)
-    }
-  } catch (cause) { error.value = describeError(cause) }
 }
 
 async function togglePronunciation() {
@@ -549,20 +533,20 @@ async function logout() {
 function copyRun() { return JSON.parse(JSON.stringify(run.value)) as StudyRun }
 
 async function saveOutcome(outcome: StudyOutcome, details: Pick<StudyEvent, 'answer' | 'score'> = {}, advanceNow = false) {
-  if (busy.value || !run.value || !question.value || run.value.feedback || run.value.transition) return
+  if (busy.value || !run.value || !question.value || run.value.feedback) return
   if (advanceNow || outcome === 'revealed') sounds.cancelSpeech()
   await perform(async () => {
     const next = copyRun()
     const event = recordOutcome(next, outcome, { ...details, expected: expected.value.slice(0, 512) || undefined })
     if (advanceNow) nextQuestion(next)
-    await persist(next, event)
+    await persist(next, event, false, next.finished)
     const incorrectCuePlayed = (outcome === 'revealed' || outcome === 'skipped') && sounds.play('incorrect')
     if (outcome === 'correct' || outcome === 'hint_correct' || outcome === 'incorrect' || outcome === 'hint_incorrect' || outcome === 'trace_failed') {
       const answerAudio = quiz.value && (autoPronounce.value || quiz.value.kind === 'listen') ? () => playFeedback(false) : undefined
       sounds.feedback(outcome === 'correct' || outcome === 'hint_correct' ? 'correct' : 'incorrect', answerAudio)
     }
     if (!studiedToday.value) user.value = await api<User>('/api/me')
-    if (outcome === 'introduced' || (event.question.kind === 'trace' && ['correct','skipped','revealed'].includes(outcome))) {
+    if (event.question.placement !== 'warmup' && (outcome === 'introduced' || (event.question.kind === 'trace' && ['correct','skipped','revealed'].includes(outcome)))) {
       const stage = event.question.stageId
       progress.value.knowledgeByStage[stage] = [...new Set([...(progress.value.knowledgeByStage[stage] ?? []), ...event.question.knowledgeIds])]
     }
@@ -624,14 +608,14 @@ async function submitInput() {
 async function advance() {
   if (!run.value || busy.value) return
   sounds.cancelSpeech()
-  if (teaching.value && !run.value.transition && !feedback.value) {
+  if (teaching.value && !feedback.value) {
     await saveOutcome('introduced', {}, true)
     return
   }
   await perform(async () => {
     const next = copyRun()
     nextQuestion(next)
-    await persist(next)
+    await persist(next, undefined, false, next.finished)
     if (next.finished) await afterFinish()
     window.scrollTo(0, 0)
   })
@@ -677,8 +661,7 @@ watch([lessonMap, () => course.value?.lessons], ([element], _, onCleanup) => {
   drawRoad()
 }, { flush: 'post' })
 
-watch(() => question.value && run.value && !run.value.transition
-  ? [run.value.id, run.value.round, run.value.cursor].join(':') : '', key => {
+watch(() => question.value && run.value ? [run.value.id, run.value.cursor].join(':') : '', key => {
   stopAudio()
   sounds.cancelSpeech()
   written.value = false
@@ -722,7 +705,6 @@ onMounted(() => {
   font-size: 20px;
 }
 .study-keyboard .option:disabled { opacity: .55; }
-.review-round { text-align: center; margin: 0 0 8px; }
 .lesson .action { flex-wrap: wrap; }
 .result-error { position: fixed; z-index: 2; top: max(8px, env(safe-area-inset-top)); left: 50%; width: min(90%, 510px); transform: translateX(-50%); }
 </style>
@@ -741,29 +723,23 @@ onMounted(() => {
     <main v-if="result && run">
       <p v-if="error" class="error result-error" role="alert">{{ error }}</p>
       <StudyResult :key="run.id" :run="run" :stage-completed="stageCompleted" :next="!!nextLesson" :busy="busy"
-        :can-review="!!lesson || !!run.pendingQuestions?.length" :pending-labels="resultPendingLabels"
-        @next="nextLesson && start(nextLesson.id)" @back="go(lesson ? 'home' : 'practice')" @review="reviewResult"/>
+        :celebrate="celebrationId === run.id" :pending-labels="resultPendingLabels"
+        @next="nextLesson && start(nextLesson.id)" @back="go(lesson ? 'home' : 'practice')"/>
     </main>
     <main v-else class="wrap">
       <p v-if="error" class="error" role="alert">{{ error }}</p>
       <section v-if="run" class="lesson">
-        <div v-if="run.transition" class="card">
-          <h1>巩固第 {{ run.round }} 轮</h1>
-          <p>本轮还有 {{ run.queue.length }} 道题需要巩固。</p>
-          <div class="action"><button class="hint" type="button" @click="go(lesson ? 'home' : 'practice')">退出</button><button class="primary" type="button" :disabled="busy" data-study-click @click="advance">开始巩固</button></div>
-        </div>
-        <template v-else-if="current && activeCourse">
-          <div class="line lesson-progress" :data-lesson-id="question?.lessonId">
+        <template v-if="current && activeCourse">
+          <div class="line lesson-progress" :data-lesson-id="lesson?.id ?? question?.lessonId" :data-placement="question?.placement" :data-cursor="run.cursor">
             <button type="button" :disabled="busy" @click="go(lesson ? 'home' : 'practice')"><Icon name="close"/> 退出</button>
-            <progress :max="run.queue.length" :value="run.cursor" :aria-label="run.round ? '巩固进度' : '课程进度'"/>
-            <small>{{ run.cursor + 1 }} / {{ run.queue.length }}</small>
+            <progress :max="lessonProgress.max" :value="lessonProgress.value" :aria-label="lesson ? '课程进度' : '练习进度'"/>
+            <small>{{ Math.min(lessonProgress.value + 1, lessonProgress.max) }} / {{ lessonProgress.max }}</small>
           </div>
-          <p v-if="run.round" class="muted review-round">巩固第 {{ run.round }} 轮</p>
           <div class="card">
             <template v-if="current.kind === 'trace' && card">
               <h1>{{ current.supplement ? '先认识这个假名' : '跟着描一描' }}</h1>
               <p class="muted">{{ traceGuide.length }} 画　<button v-if="hasStandalonePronunciation(card[0])" type="button" lang="ja" @click="playCurrent(true)"><Icon name="sound"/> {{ card[0] }} · {{ card[1] }}</button><button v-else class="soft" type="button" @click="playCurrent(true)"><Icon name="sound"/> {{ card[0] }} · 播放例词</button></p>
-              <StrokeBoard ref="traceBoard" :key="run.id + '/' + run.round + '/' + run.cursor" :paths="traceGuide" :disabled="busy || !!feedback" @ink="written = $event"/>
+              <StrokeBoard ref="traceBoard" :key="run.id + '/' + run.cursor" :paths="traceGuide" :disabled="busy || !!feedback" @ink="written = $event"/>
               <p v-if="!feedback && run.failedTrace" class="notice" role="status">{{ run.lastTraceScore }} 分 · 未通过。请再描一次。</p>
             </template>
             <template v-else-if="current.kind === 'word' && currentWord">
@@ -818,8 +794,6 @@ onMounted(() => {
               <strong>{{ feedbackLabel }}</strong>
               <span v-if="feedback.answer && ['incorrect', 'hint_incorrect'].includes(feedback.outcome)">你的答案 {{ answerLabel }}</span>
               <span v-if="feedback.expected && feedback.question.kind !== 'trace' && ['incorrect', 'hint_incorrect', 'revealed'].includes(feedback.outcome)">正确答案 {{ feedback.expected }}</span>
-              <span v-if="['incorrect','hint_correct','hint_incorrect','trace_failed'].includes(feedback.outcome)">稍后会再次练习这道题。</span>
-              <span v-if="retryGuidance">{{ retryGuidance }}</span>
               <button v-if="quiz" class="soft" type="button" @click="playFeedback()"><Icon name="sound"/> 播放答案</button>
             </div>
             <div v-if="!feedback && !teaching" class="study-tools">
