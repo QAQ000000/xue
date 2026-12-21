@@ -1028,7 +1028,7 @@ async function checkNavigationWithScrollbar(base) {
     await page.getByRole('button', { name: '开始学习' }).waitFor()
     const viewport = () => {
       const root = document.documentElement
-      return { height: root.clientHeight, contentHeight: root.scrollHeight }
+      return { width: root.clientWidth, height: root.clientHeight, contentHeight: root.scrollHeight }
     }
     const home = await page.evaluate(viewport)
     assert.equal(home.contentHeight, home.height, 'the short home page needs no scrollbar')
@@ -1052,6 +1052,7 @@ async function checkNavigationWithScrollbar(base) {
     await page.getByRole('heading', { name: '五十音图' }).waitFor()
     const chart = await page.evaluate(viewport)
     assert.ok(chart.contentHeight > chart.height, 'the chart needs a scrollbar')
+    assert.equal(home.width - chart.width, 15, 'a classic scrollbar narrows the document only when needed')
     await page.evaluate(() => window.scrollTo(0, 400))
     assert.ok(await page.evaluate(() => window.scrollY) > 0)
     await page.getByRole('button', { name: '首页', exact: true }).click()
@@ -1063,8 +1064,32 @@ async function checkNavigationWithScrollbar(base) {
       return window.navFrames
     })
     assert.ok(frames.length > 2)
-    assert.ok(frames[0][0][2] < 390, 'the browser reserves space for a classic scrollbar')
+    assert.equal(frames[0][0][2], 390, 'the navigation uses the full viewport width')
     for (const frame of frames) assert.deepEqual(frame, frames[0], 'the navigation and all four buttons keep their bounds')
+
+    const register = await page.request.post(base + '/api/auth/register', {
+      data: { username: 'narrow_map', password, nickname: '窄屏地图' },
+    })
+    assert.equal(register.status(), 201, await register.text())
+    const question = { id: 'h02:trace:ka:1', stageId: 'hiragana', lessonId: 'h02', version: 0, kind: 'trace', knowledgeIds: ['ka'], key: 'ka' }
+    const resume = await page.request.put(base + '/api/study/session', { data: {
+      scope: 'lesson:hiragana:h02', revision: 0, mutationId: 'narrow-map', session: newRun([question], 'lesson'),
+    } })
+    assert.equal(resume.status(), 200, await resume.text())
+    await page.setViewportSize({ width: 320, height: 710 })
+    await page.reload()
+    const secondLesson = page.locator('.stop').nth(1)
+    await secondLesson.getByRole('button', { name: '继续学习' }).waitFor()
+    const hero = await page.locator('.hero').boundingBox()
+    assert.ok(Math.abs(hero.width - 320 * .92) < 1, 'short home uses the full viewport for its content')
+    const actionFits = await secondLesson.evaluate(row => {
+      const button = row.querySelector('.primary')
+      const label = document.createRange()
+      label.selectNode(button.firstChild)
+      const textLines = new Set([...label.getClientRects()].map(line => line.top))
+      return textLines.size === 1 && button.getBoundingClientRect().right <= row.getBoundingClientRect().right
+    })
+    assert.ok(actionFits, 'the continue label fits on one line inside the right-hand lesson row')
   } finally {
     await browser.close()
   }

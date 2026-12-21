@@ -1,9 +1,4 @@
 html, body { margin: 0; }
-
-@media (max-width: 880px) {
-  html:has(.learn-app) { scrollbar-gutter: stable; }
-}
-
 .learn-app {
 *{box-sizing:border-box}
 &{--ink:#233e44;--muted:#63787c;--teal:#087f70;--line:#e0e8e5;--mint:#e3f7ef;--shadow:#dbe6e1}
@@ -74,7 +69,7 @@ dialog{width:min(400px,92%);text-align:center;color:inherit}dialog::backdrop{bac
  &{--dock:calc(66px + env(safe-area-inset-bottom,0px));scroll-padding-bottom:calc(var(--dock) + 16px)}
  header{padding-top:env(safe-area-inset-top,0px)}
  header .wrap{height:62px}
- header nav{position:fixed;inset:auto 0 0;z-index:10;background:white;border-top:1px solid var(--line);height:var(--dock);padding:0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);display:grid;grid-template-columns:repeat(4,1fr);gap:0}
+ header nav{position:fixed;inset:auto auto 0 0;width:100vw;z-index:10;background:white;border-top:1px solid var(--line);height:var(--dock);padding:0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);display:grid;grid-template-columns:repeat(4,1fr);gap:0}
  header nav button{height:100%;padding:0;flex-direction:column;justify-content:center;gap:3px;font-size:12px;border-radius:0}
  header nav .ico{display:block;width:23px;height:23px}
  header nav .active{background:transparent;box-shadow:inset 0 3px var(--teal)}
@@ -94,7 +89,10 @@ dialog{width:min(400px,92%);text-align:center;color:inherit}dialog::backdrop{bac
 @media(max-width:370px){
  .mobilePage .card{padding:16px}
  .hero section{max-width:53%}
- .stop:nth-child(odd){margin-left:30%}
+ /* Leave room for the 66px node, 19px gap and 120px of lesson text. */
+ .stop:nth-child(odd) { margin-left: clamp(14%, calc(100% - 205px), 30%); }
+ .stop > div { min-width: 0; overflow-wrap: anywhere; }
+ .stop .primary { white-space: nowrap; }
  .stop h3{font-size:15px}
 }
 
