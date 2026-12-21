@@ -1,4 +1,9 @@
 html, body { margin: 0; }
+
+@media (max-width: 880px) {
+  html:has(.learn-app) { scrollbar-gutter: stable; }
+}
+
 .learn-app {
 *{box-sizing:border-box}
 &{--ink:#233e44;--muted:#63787c;--teal:#087f70;--line:#e0e8e5;--mint:#e3f7ef;--shadow:#dbe6e1}

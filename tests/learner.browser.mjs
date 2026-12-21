@@ -1015,6 +1015,61 @@ async function checkTouchNavigation(browser, base) {
   }
 }
 
+async function checkNavigationWithScrollbar(base) {
+  const browser = await chromium.launch({
+    channel: process.env.HIYORI_CHROME_CHANNEL || 'chrome',
+    ignoreDefaultArgs: ['--hide-scrollbars'],
+    args: ['--disable-features=OverlayScrollbar'],
+  })
+  try {
+    const page = await browser.newPage({ viewport: { width: 390, height: 844 } })
+    await page.goto(base)
+    await page.addStyleTag({ content: 'html::-webkit-scrollbar { width: 15px; }' })
+    await page.getByRole('button', { name: '开始学习' }).waitFor()
+    const viewport = () => {
+      const root = document.documentElement
+      return { height: root.clientHeight, contentHeight: root.scrollHeight }
+    }
+    const home = await page.evaluate(viewport)
+    assert.equal(home.contentHeight, home.height, 'the short home page needs no scrollbar')
+    await page.evaluate(() => {
+      const nav = document.querySelector('header nav')
+      const buttons = [...nav.querySelectorAll('button')]
+      const nodes = [nav, ...buttons]
+      const measure = () => nodes.map(node => {
+        const { x, y, width, height } = node.getBoundingClientRect()
+        return [x, y, width, height]
+      })
+      window.navFrames = [measure()]
+      function sample() {
+        window.navFrames.push(measure())
+        window.navFrameId = requestAnimationFrame(sample)
+      }
+      window.navFrameId = requestAnimationFrame(sample)
+    })
+    await page.getByRole('button', { name: '50音', exact: true }).click()
+    await page.waitForURL('**/chart')
+    await page.getByRole('heading', { name: '五十音图' }).waitFor()
+    const chart = await page.evaluate(viewport)
+    assert.ok(chart.contentHeight > chart.height, 'the chart needs a scrollbar')
+    await page.evaluate(() => window.scrollTo(0, 400))
+    assert.ok(await page.evaluate(() => window.scrollY) > 0)
+    await page.getByRole('button', { name: '首页', exact: true }).click()
+    await page.waitForURL('**/')
+    await page.getByRole('heading', { name: '平假名入门' }).waitFor()
+    const frames = await page.evaluate(async () => {
+      await new Promise(resolve => requestAnimationFrame(resolve))
+      cancelAnimationFrame(window.navFrameId)
+      return window.navFrames
+    })
+    assert.ok(frames.length > 2)
+    assert.ok(frames[0][0][2] < 390, 'the browser reserves space for a classic scrollbar')
+    for (const frame of frames) assert.deepEqual(frame, frames[0], 'the navigation and all four buttons keep their bounds')
+  } finally {
+    await browser.close()
+  }
+}
+
 async function checkGuestLicenses(browser, base) {
   const context = await browser.newContext({ viewport: { width: 320, height: 720 }, isMobile: true, hasTouch: true })
   try {
@@ -1056,6 +1111,7 @@ try {
   const base = await app.listen({ host: '127.0.0.1', port: 0 })
   browser = await chromium.launch({ channel: process.env.HIYORI_CHROME_CHANNEL || 'chrome' })
   await checkTouchNavigation(browser, base)
+  await checkNavigationWithScrollbar(base)
   await checkGuestLicenses(browser, base)
   await checkStudySounds(browser, base)
   await checkStudySounds(browser, base, devices['Pixel 7'])
