@@ -1,4 +1,7 @@
 html, body { margin: 0; }
+@media (min-width: 881px) {
+  html:has(.learn-app) { scrollbar-gutter: stable; }
+}
 .learn-app {
 *{box-sizing:border-box}
 &{--ink:#233e44;--muted:#63787c;--teal:#087f70;--line:#e0e8e5;--mint:#e3f7ef;--shadow:#dbe6e1}
@@ -138,7 +141,7 @@ dialog .big { margin: 0; line-height: 1; font-size: 50px; }
 @media (max-width: 880px) {
   header nav { padding-left: env(safe-area-inset-left, 0px); padding-right: env(safe-area-inset-right, 0px); }
   header .wrap { padding: 0 4px; }
-  &:has(input:focus) header nav { visibility: hidden; }
+  &:has(input:is(:not([type]), [type="text"], [type="password"], [type="email"], [type="search"], [type="tel"], [type="url"], [type="number"]):focus, textarea:focus) header nav { visibility: hidden; }
   .chart-heading > div { gap: 6px; }
   .chart-heading button { padding: 8px 12px; }
 }

@@ -601,6 +601,29 @@ async function checkPairing(browser, base, mode) {
     assert.deepEqual(metrics.slice(0, 2), ['2', Math.round((expected[0] + 1) * 100 / 6) + '%'])
     const score = Math.round(expected[0] * 20)
     await page.getByText(`${score}%（${expected[0]} / 5）`, { exact: true }).waitFor()
+    if (mode === 'skip' || mode === 'reveal' || mode === 'retry') {
+      await page.setViewportSize({ width: mode === 'skip' ? 320 : 390, height: 720 })
+      await page.goto(base + '/practice')
+      await page.getByRole('button', { name: '查看错题' }).click()
+      if (mode === 'retry') await page.getByRole('button', { name: /^巩固中/ }).click()
+      const row = page.locator('.mistake-row').filter({ has: page.locator('.mistake-glyph', { hasText: 'う' }) })
+      await row.waitFor()
+      assert.match(await row.innerText(), /第1关 · 读出第一个词/)
+      const reason = mode === 'skip' ? '已跳过' : mode === 'reveal' ? '查看答案' : '2 次答错'
+      assert.match(await row.innerText(), new RegExp(reason))
+      assert.doesNotMatch(await row.innerText(), /H01|0 次错误/)
+      await row.click()
+      const detail = page.locator('.mistake-detail')
+      await detail.waitFor()
+      assert.equal(await detail.getByText('相关知识点', { exact: true }).count(), 0)
+      assert.equal(await detail.getByText('跨日独立答对', { exact: true }).count(), 1)
+      assert.equal(await detail.locator('.mastery-progress').innerText(), '0 / 3')
+      assert.doesNotMatch(await detail.innerText(), /描写未通过|答错 0|提示 0|查看答案 0|跳过 0/)
+      if (mode !== 'retry') assert.equal(await detail.getByText('上次错误作答', { exact: true }).count(), 0)
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true)
+      await page.getByRole('button', { name: '返回错题列表' }).click()
+      assert.equal(await row.evaluate(el => el === document.activeElement), true)
+    }
   } finally {
     await page.close()
   }
@@ -637,6 +660,7 @@ async function checkGradedInput(browser, base) {
     assert.equal(saved.status(), 200, await saved.text())
     await page.goto(base)
     await page.getByRole('button', { name: '继续学习' }).tap()
+    assert.equal(await textbox.evaluate(el => el === document.activeElement), false, 'mobile must not open the keyboard automatically')
     await textbox.fill('i')
     await textbox.press('Enter')
     await textbox.press('Backspace')
@@ -714,6 +738,72 @@ async function checkGradedInput(browser, base) {
   }
 }
 
+async function checkKeyboardContinuity(browser, base) {
+  const page = await browser.newPage({ viewport: { width: 1366, height: 900 } })
+  try {
+    const register = await page.request.post(base + '/api/auth/register', { data: {
+      username: 'keyboard_continuity', password, nickname: '键盘练习',
+    } })
+    assert.equal(register.status(), 201, await register.text())
+    const questions = [1, 2, 3].map(i => ({ id: `h01:input:home:keyboard-${i}`, stageId: 'hiragana', lessonId: 'h01', version: 0,
+      kind: 'input', key: 'home', knowledgeIds: ['word/home'] }))
+    const resume = await page.request.put(base + '/api/study/session', { data: {
+      scope: 'lesson:hiragana:h01', revision: 0, mutationId: 'keyboard-start', session: newRun(questions, 'lesson'),
+    } })
+    assert.equal(resume.status(), 200, await resume.text())
+    await page.goto(base)
+    await page.getByRole('button', { name: '继续学习' }).click()
+    const input = page.getByRole('textbox', { name: '输入罗马字' })
+    const focused = selector => page.waitForFunction(selector => document.activeElement?.matches(selector), selector)
+    await focused('.roman-input input')
+    await page.keyboard.type('ie')
+    await page.keyboard.down('Enter')
+    await focused('.action .primary')
+    await page.keyboard.down('Enter')
+    await page.keyboard.up('Enter')
+    assert.equal((await savedRun(page, false, 'h01')).cursor, 0, 'holding Enter must not advance after checking')
+    await page.keyboard.press('Enter')
+    await focused('.roman-input input')
+    await page.keyboard.type('ixe')
+    await page.keyboard.press('Enter')
+    await page.locator('.soft-retry').waitFor()
+    await focused('.roman-input input')
+    assert.equal(await input.inputValue(), 'ixe')
+    await page.keyboard.press('Control+a')
+    await page.keyboard.type('ie')
+    await page.keyboard.press('Enter')
+    await focused('.action .primary')
+    await page.keyboard.press('Enter')
+    await focused('.roman-input input')
+    await page.keyboard.type('zzz')
+    await page.keyboard.press('Enter')
+    await page.locator('.study-feedback').getByText('答错了', { exact: true }).waitFor()
+    await focused('.action .primary')
+    await page.keyboard.press('Enter')
+    await page.locator('.study-result').waitFor()
+  } finally { await page.close() }
+}
+
+async function checkSettingsNavigation(browser, base) {
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 } })
+  try {
+    await page.goto(base + '/settings')
+    const nav = page.getByRole('navigation', { name: '主导航' })
+    await page.getByRole('slider').focus()
+    await page.keyboard.press('ArrowRight')
+    assert.equal(await nav.isVisible(), true)
+    await page.getByRole('switch', { name: '界面音效' }).focus()
+    assert.equal(await nav.isVisible(), true)
+    await page.goto(base + '/profile')
+    await page.getByRole('textbox', { name: '账号' }).focus()
+    assert.equal(await nav.isVisible(), false)
+    await page.getByLabel('密码').focus()
+    assert.equal(await nav.isVisible(), false)
+    await page.getByLabel('密码').blur()
+    assert.equal(await nav.isVisible(), true)
+  } finally { await page.close() }
+}
+
 async function checkWebKitSettings(base) {
   const browser = await webkit.launch()
   try {
@@ -726,6 +816,8 @@ async function checkWebKitSettings(base) {
     assert.equal(await master.isChecked(), true)
     const layout = await volume.evaluate(input => ({ width: input.getBoundingClientRect().width, fits: document.documentElement.scrollWidth <= innerWidth }))
     assert.ok(layout.width > 80 && layout.fits)
+    await volume.focus()
+    assert.equal(await page.getByRole('navigation', { name: '主导航' }).isVisible(), true)
     await master.evaluate(input => input.click())
     await page.reload()
     assert.equal(await master.isChecked(), false)
@@ -1067,6 +1159,20 @@ async function checkNavigationWithScrollbar(base) {
     assert.equal(frames[0][0][2], 390, 'the navigation uses the full viewport width')
     for (const frame of frames) assert.deepEqual(frame, frames[0], 'the navigation and all four buttons keep their bounds')
 
+    await page.setViewportSize({ width: 1366, height: 640 })
+    const desktopNav = page.getByRole('navigation', { name: '主导航' })
+    const desktopHome = await page.evaluate(viewport)
+    const desktopBounds = await desktopNav.boundingBox()
+    assert.equal(desktopHome.contentHeight, desktopHome.height)
+    await page.getByRole('button', { name: '50音', exact: true }).click()
+    await page.getByRole('heading', { name: '五十音图' }).waitFor()
+    const desktopChart = await page.evaluate(viewport)
+    assert.ok(desktopChart.contentHeight > desktopChart.height)
+    assert.deepEqual(await desktopNav.boundingBox(), desktopBounds)
+    await page.getByRole('button', { name: '首页', exact: true }).click()
+    await page.locator('.hero').waitFor()
+    assert.deepEqual(await desktopNav.boundingBox(), desktopBounds)
+
     const register = await page.request.post(base + '/api/auth/register', {
       data: { username: 'narrow_map', password, nickname: '窄屏地图' },
     })
@@ -1144,6 +1250,8 @@ try {
   await checkLegacyRound(browser, base)
   for (const mode of ['perfect', 'retry', 'skip', 'reveal']) await checkPairing(browser, base, mode)
   await checkGradedInput(browser, base)
+  await checkKeyboardContinuity(browser, base)
+  await checkSettingsNavigation(browser, base)
   if (process.env.HIYORI_TEST_WEBKIT === '1') await checkWebKitSettings(base)
   await checkMapStates(browser, base)
   const desktop = await browser.newContext({ viewport: { width: 1366, height: 900 } })

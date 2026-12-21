@@ -74,6 +74,8 @@ const { audioNote, speak, stopAudio } = usePronunciation(manual => {
 const traceBoard = ref<InstanceType<typeof StrokeBoard>>()
 const written = ref(false)
 const composingInput = ref(false)
+const romanInput = ref<HTMLInputElement>()
+const continueButton = ref<HTMLButtonElement>()
 const inputValue = computed({ get: () => run.value?.typed ?? '', set: updateInput })
 const inputDraft = useInputDraft()
 const wrongPair = ref<{ glyph: string; option: string }>()
@@ -648,7 +650,13 @@ function updateInput(value: string) {
 function inputEnter(event: KeyboardEvent) {
   if (event.isComposing || event.keyCode === 229 || composingInput.value) return
   event.preventDefault()
+  if (event.repeat) return
   void submitInput()
+}
+
+function studyEnter(event: KeyboardEvent) {
+  sounds.prime()
+  if (run.value && event.repeat && !event.isComposing && event.keyCode !== 229 && !composingInput.value) event.preventDefault()
 }
 
 async function submitInput() {
@@ -737,6 +745,14 @@ watch(() => question.value && run.value ? [run.value.id, run.value.cursor].join(
   if (key) void nextTick(() => playCurrent())
 }, { flush: 'post' })
 
+watch([busy, () => question.value && run.value && `${run.value.id}:${run.value.cursor}`,
+  () => feedback.value?.instanceId, activeCourse], () => {
+  if (busy.value || !question.value || !activeCourse.value ||
+      !window.matchMedia('(hover: hover) and (pointer: fine)').matches) return
+  if (feedback.value) continueButton.value?.focus()
+  else if (question.value.kind === 'input') romanInput.value?.focus()
+}, { flush: 'post' })
+
 onMounted(() => {
   void load()
   void loadProfile().catch(cause => { error.value = describeError(cause) })
@@ -794,7 +810,7 @@ onBeforeUnmount(clearWrongPair)
 </style>
 
 <template>
-  <div class="learn-app" @click.capture="playClick" @pointerup.capture="sounds.prime()" @keydown.enter.capture="sounds.prime()">
+  <div class="learn-app" @click.capture="playClick" @pointerup.capture="sounds.prime()" @keydown.enter.capture="studyEnter">
     <LearnArt/>
     <header v-if="!result"><div class="wrap">
       <button class="brand" type="button" aria-label="日和首页" @click="go('home')"><svg aria-hidden="true"><use href="#dog"/></svg>日和</button>
@@ -843,7 +859,7 @@ onBeforeUnmount(clearWrongPair)
               <h1>试着拼出这个词</h1>
               <button class="big" type="button" lang="ja" @click="speakWord(current.key)">{{ currentWord.display }}</button>
               <p class="muted">{{ currentWord.zh }}</p>
-              <label class="roman-input">输入罗马字<input v-model="inputValue" :disabled="busy || !!feedback" autocomplete="off" autocapitalize="none" spellcheck="false" inputmode="text" maxlength="128" @compositionstart="composingInput = true" @compositionend="composingInput = false" @keydown.enter="inputEnter"></label>
+              <label class="roman-input">输入罗马字<input ref="romanInput" v-model="inputValue" :disabled="busy || !!feedback" autocomplete="off" autocapitalize="none" spellcheck="false" inputmode="text" maxlength="128" @compositionstart="composingInput = true" @compositionend="composingInput = false" @keydown.enter="inputEnter"></label>
               <div class="study-keyboard" role="group" aria-label="罗马字练习键盘">
                 <button v-for="key in promptKeys" :key="key" class="option" type="button" :disabled="busy || !!feedback || composingInput" @click="updateInput(run.typed + key)">{{ key }}</button>
               </div>
@@ -897,7 +913,7 @@ onBeforeUnmount(clearWrongPair)
               <button class="hint" type="button" :disabled="busy || !!wrongPair" @click="saveOutcome('skipped', {}, true)">跳过</button>
             </div>
             <div class="action">
-              <button v-if="feedback || teaching" class="primary" type="button" :disabled="busy" :data-study-click="isLastQuestion ? undefined : ''" @click="advance">{{ isLastQuestion ? '完成' : '继续' }}</button>
+              <button v-if="feedback || teaching" ref="continueButton" class="primary" type="button" :disabled="busy" :data-study-click="isLastQuestion ? undefined : ''" @click="advance">{{ isLastQuestion ? '完成' : '继续' }}</button>
               <button v-else-if="current.kind === 'trace'" class="primary" type="button" :disabled="busy || !written" @click="checkTrace">检查书写</button>
               <button v-else-if="current.kind === 'input'" class="primary" type="button" :disabled="busy || composingInput || !run.typed.trim()" @click="submitInput">检查拼写</button>
             </div>

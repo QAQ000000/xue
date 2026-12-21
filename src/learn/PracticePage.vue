@@ -20,7 +20,7 @@ const kinds: Partial<Record<StudyKind, string>> = {
   input: '罗马字拼写', beat: '单词拼读', pair: '假名配对',
 }
 const reasons: Partial<Record<StudyErrorReason, string>> = {
-  glyph_confusion: '字形混淆', sound_confusion: '发音混淆', pair_mismatch: '配对错误',
+  choice_wrong: '选择错误', glyph_confusion: '字形混淆', sound_confusion: '发音混淆', pair_mismatch: '配对错误', spelling: '拼写错误',
   missing_character: '漏输字符', extra_character: '多输字符', character_order: '字符顺序',
   voicing: '清浊音或半浊音', long_vowel: '长音', gemination: '促音', contracted_sound: '拗音',
   trace_coverage: '描写覆盖不足', trace_similarity: '描写相似度不足',
@@ -32,9 +32,10 @@ const statuses: { value: MistakeStatus; name: string }[] = [
 ]
 const open = ref(false)
 const detail = ref<StudyMistake>()
-const detailCourse = ref<Course>()
+const courses = ref<Record<string, Course>>({})
 const heading = ref<HTMLElement>()
-let previousFocus: HTMLElement | null = null
+const listElement = ref<HTMLUListElement>()
+let previousFocus = ''
 const status = ref<MistakeStatus>('pending')
 const grade = ref('')
 const stage = ref('')
@@ -52,6 +53,18 @@ const toReview = computed(() => (list.value?.counts.pending ?? 0) + (list.value?
 const options = computed(() => ({ gradeId: grade.value, stageId: stage.value, kind: kind.value, sort: sort.value }))
 let requestId = 0
 
+function courseKey(question: StudyQuestion) { return `${question.stageId}/${question.version}` }
+
+async function loadCourses(items: StudyMistake[]) {
+  const versions = new Map(items.map(({ question }) => [courseKey(question), question]))
+  await Promise.all([...versions].map(async ([key, { stageId, version }]) => {
+    if (courses.value[key]) return
+    try {
+      courses.value[key] = await api<Course>('/api/courses/' + encodeURIComponent(stageId) + '?version=' + version)
+    } catch { /* Historical content may be unavailable. Display the saved answer and known context. */ }
+  }))
+}
+
 async function load() {
   const id = ++requestId
   if (!props.user) {
@@ -66,6 +79,7 @@ async function load() {
   for (const [key, value] of Object.entries(options.value)) if (!value) params.delete(key)
   try {
     const result = await api<MistakeList>('/api/study/mistakes?' + params)
+    if (open.value && id === requestId) await loadCourses(result.items)
     if (id === requestId) list.value = result
   } catch {
     if (id === requestId) error.value = '错题加载失败，请重试。'
@@ -79,7 +93,6 @@ watch(() => props.user, value => {
   if (!value) {
     open.value = false
     detail.value = undefined
-    detailCourse.value = undefined
     busy.value = false
     error.value = ''
   }
@@ -101,32 +114,70 @@ function chooseStatus(value: MistakeStatus) {
   page.value = 1
 }
 
-async function showDetail(item: StudyMistake, event: MouseEvent) {
-  previousFocus = event.currentTarget as HTMLElement
+async function showDetail(item: StudyMistake) {
+  previousFocus = entryKey(item)
   detail.value = item
-  detailCourse.value = undefined
   await nextTick()
   heading.value?.focus()
-  const { stageId, version } = item.question
-  try {
-    const course = await api<Course>('/api/courses/' + encodeURIComponent(stageId) + '?version=' + version)
-    if (detail.value === item) detailCourse.value = course
-  } catch { /* The saved answer is available independently of the course. */ }
 }
 function closeDetail() {
   detail.value = undefined
-  detailCourse.value = undefined
-  nextTick(() => previousFocus?.focus())
+  nextTick(() => listElement.value?.querySelector<HTMLButtonElement>(`[data-entry-key="${CSS.escape(previousFocus)}"]`)?.focus())
 }
-function displayKey(key: string) {
-  const course = detailCourse.value
-  return key.startsWith('word/') ? course?.words[key.slice(5)]?.display ?? key.slice(5) : course?.kana[key]?.[0] ?? key
+function displayKey(course: Course | undefined, key: string) {
+  return key.startsWith('word/') ? course?.words[key.slice(5)]?.display : course?.kana[key]?.[0]
 }
-function displayAnswer(answer: string) {
-  const item = detail.value?.question
-  if (item?.kind === 'input' || (item?.kind === 'pair' && item.target)) return answer
-  if (item?.kind === 'read') return detailCourse.value?.kana[answer]?.[1] ?? answer
-  return answer.split('→').map(displayKey).join(' → ')
+
+function subject(item: StudyMistake) {
+  const question = item.question
+  const course = courses.value[courseKey(question)]
+  const keys = question.target ? [question.target] : question.knowledgeIds
+  const glyphs = keys.map(key => displayKey(course, key)).filter(Boolean)
+  if (glyphs.length) return glyphs.join('、')
+  return item.expected && /^[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Han}ー]+$/u.test(item.expected) ? item.expected : ''
+}
+
+function lessonLabel(item: StudyMistake) {
+  const { stageId, lessonId } = item.question
+  const lessons = courses.value[courseKey(item.question)]?.lessons
+  const index = lessons?.findIndex(lesson => lesson.id === lessonId) ?? -1
+  return index >= 0 && lessons ? `第${index + 1}关 · ${lessons[index].title}` : names.value.get(stageId) || '历史关卡'
+}
+
+function reviewReason(item: StudyMistake) {
+  if (item.status === 'mastered') return '已掌握'
+  return recordedReason(item)
+}
+
+function recordedReason(item: StudyMistake) {
+  if (item.errors) return `${item.errors} 次答错`
+  if (item.question.kind === 'trace' && item.failures) return '描写未通过'
+  if (item.skips) return '已跳过'
+  if (item.reveals) return '查看答案'
+  if (item.hints) return '使用提示'
+  return '待复习'
+}
+
+function history(item: StudyMistake) {
+  const counts = [
+    ['答错', item.errors], ['描写未通过', item.question.kind === 'trace' ? item.failures : 0],
+    ['使用提示', item.hints], ['查看答案', item.reveals], ['跳过', item.skips],
+  ] as const
+  return counts.filter(([, count]) => count > 0).map(([label, count]) => `${label} ${count} 次`).join(' · ')
+}
+
+function reviewHistory(item: StudyMistake) {
+  return item.hints + item.skips + item.reveals > 1 ? history(item) : recordedReason(item)
+}
+
+function lastAnswer(item: StudyMistake) {
+  const answer = item.lastAnswer
+  if (!answer || (!item.errors && !item.failures)) return ''
+  const question = item.question
+  if (question.kind === 'input' || question.kind === 'pair') return answer
+  const course = courses.value[courseKey(question)]
+  if (question.kind === 'read') return course?.kana[answer]?.[1] ?? ''
+  return displayKey(course, answer) ?? (/^[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Han}ー]+$/u.test(answer) ? answer : '')
 }
 function startBatch() {
   const questions = list.value?.items.map(item => item.question) ?? []
@@ -142,17 +193,20 @@ function entryKey(item: StudyMistake) {
   <section class="practice-page">
     <template v-if="detail">
       <button class="soft" type="button" @click="closeDetail">返回错题列表</button>
-      <h1 ref="heading" tabindex="-1">{{ kinds[detail.question.kind] || '练习' }}</h1>
-      <div class="card">
-        <p class="muted">{{ names.get(detail.question.stageId) }} · {{ detail.question.lessonId.toUpperCase() }}</p>
+      <div class="card mistake-detail">
+        <div class="mistake-heading">
+          <p v-if="subject(detail)" class="mistake-subject" lang="ja">{{ subject(detail) }}</p>
+          <h1 ref="heading" tabindex="-1">{{ kinds[detail.question.kind] || '练习' }}</h1>
+          <p class="muted">{{ lessonLabel(detail) }}</p>
+        </div>
         <p v-if="detail.question.prompt">{{ detail.question.prompt }}</p>
         <dl>
-          <dt>相关知识点</dt><dd lang="ja">{{ detail.question.knowledgeIds.map(displayKey).join('、') }}</dd>
-          <template v-if="detail.expected"><dt>正确答案</dt><dd lang="ja">{{ detail.question.kind === 'read' ? detail.expected : displayAnswer(detail.expected) }}</dd></template>
-          <template v-if="detail.lastAnswer"><dt>最近错误作答</dt><dd lang="ja">{{ displayAnswer(detail.lastAnswer) }}</dd></template>
-          <template v-if="detail.lastErrorReason && reasons[detail.lastErrorReason]"><dt>最近错误类型</dt><dd>{{ reasons[detail.lastErrorReason] }}</dd></template>
-          <dt>错题记录</dt><dd>答错 {{ detail.errors }} · 描写未通过 {{ detail.failures }} · 提示 {{ detail.hints }} · 查看答案 {{ detail.reveals }} · 跳过 {{ detail.skips }}</dd>
-          <dt>跨日独立答对</dt><dd>{{ detail.streak }} / 3</dd>
+          <template v-if="detail.expected"><dt>正确答案</dt><dd><span lang="ja">{{ detail.expected }}</span></dd></template>
+          <template v-if="lastAnswer(detail)"><dt>上次错误作答</dt><dd lang="ja">{{ lastAnswer(detail) }}</dd></template>
+          <template v-if="detail.lastErrorReason && reasons[detail.lastErrorReason]"><dt>错误原因</dt><dd>{{ reasons[detail.lastErrorReason] }}</dd></template>
+          <template v-if="!detail.errors && !detail.failures"><dt>复习原因</dt><dd>{{ reviewHistory(detail) }}</dd></template>
+          <template v-else-if="history(detail)"><dt>错题记录</dt><dd>{{ history(detail) }}</dd></template>
+          <dt>跨日独立答对</dt><dd class="mastery-progress"><span class="mastery-dots" aria-hidden="true"><i v-for="day in 3" :key="day" :class="{ filled: detail.streak >= day }"></i></span><span>{{ Math.min(detail.streak, 3) }} / 3</span></dd>
         </dl>
         <button v-if="resume" class="primary" type="button" data-study-click @click="emit('resume')">继续练习</button>
         <button v-else class="primary" type="button" data-study-click @click="emit('start', 'mistakes', [detail.question])">重练这道题</button>
@@ -179,18 +233,19 @@ function entryKey(item: StudyMistake) {
             <option value="">全部题型</option><option v-for="(label, key) in kinds" :key="key" :value="key">{{ label }}</option>
           </select></label>
           <label>排序<select v-model="sort" @change="page = 1">
-            <option value="recent">最近错误</option><option value="errors">错误次数</option>
+            <option value="recent">最近记录</option><option value="errors">错误次数</option>
           </select></label>
         </div>
         <p v-if="busy" role="status">正在加载错题…</p>
         <template v-else-if="!error && list">
           <p v-if="!list.items.length" class="muted">当前筛选下没有错题。</p>
           <template v-else>
-            <ul class="mistake-list">
+            <ul ref="listElement" class="mistake-list">
               <li v-for="item in list.items" :key="entryKey(item)">
-                <button class="mistake-row" type="button" @click="showDetail(item, $event)">
-                  <span><strong>{{ kinds[item.question.kind] || '练习' }}</strong><small>{{ names.get(item.question.stageId) }} · {{ item.question.lessonId.toUpperCase() }} · {{ item.question.knowledgeIds.join('、') }}</small></span>
-                  <span>{{ item.errors + item.failures }} 次错误 <span aria-hidden="true">›</span></span>
+                <button class="mistake-row" type="button" :data-entry-key="entryKey(item)" @click="showDetail(item)">
+                  <span v-if="subject(item)" class="mistake-glyph" lang="ja">{{ subject(item) }}</span>
+                  <span class="mistake-copy"><strong>{{ kinds[item.question.kind] || '练习' }}</strong><small>{{ lessonLabel(item) }}</small></span>
+                  <span class="mistake-reason">{{ reviewReason(item) }} <span aria-hidden="true">›</span></span>
                 </button>
               </li>
             </ul>
@@ -243,9 +298,21 @@ function entryKey(item: StudyMistake) {
 .practice-filters label { display: grid; gap: 4px; min-width: 0; font-size: .875rem; }
 .practice-filters select { width: 100%; min-height: 44px; padding-inline: 8px; }
 .mistake-list { list-style: none; padding: 0; }
-.mistake-row { width: 100%; display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 10px 0; text-align: left; border-bottom: 1px solid var(--line); }
+.mistake-row { width: 100%; display: flex; align-items: center; gap: 8px; padding: 10px 0; text-align: left; border-bottom: 1px solid var(--line); }
 .mistake-row small { display: block; }
+.mistake-glyph { flex: none; display: grid; place-items: center; min-width: 44px; max-width: 30%; min-height: 44px; padding: 4px 6px; border-radius: 12px; background: var(--mint); font-size: 20px; overflow-wrap: anywhere; }
+.mistake-copy { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.mistake-reason { flex: none; max-width: 33%; font-size: 13px; text-align: right; }
+.mistake-detail { margin-top: 16px; max-width: 560px; margin-inline: auto; }
+.mistake-heading { text-align: center; margin-bottom: 16px; }
+.mistake-heading h1 { font-size: 22px; }
+.mistake-subject { font-size: 46px; font-weight: 700; overflow-wrap: anywhere; }
+.mistake-detail dl { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: baseline; gap: 12px 14px; margin: 18px 0 24px; }
+.mistake-detail dt { font-weight: bold; margin: 0; }
+.mistake-detail dd { margin: 0; text-align: right; overflow-wrap: anywhere; }
+.mistake-detail > .primary { display: block; margin: auto; }
+.mastery-progress, .mastery-dots { display: inline-flex; align-items: center; justify-content: flex-end; gap: 6px; }
+.mastery-dots i { width: 12px; height: 12px; border: 2px solid var(--teal); border-radius: 50%; }
+.mastery-dots .filled { background: var(--teal); }
 .practice-actions { justify-content: space-between; }
-dt { font-weight: bold; margin-top: 12px; }
-dd { margin: 2px 0; overflow-wrap: anywhere; }
 </style>
