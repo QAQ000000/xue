@@ -988,6 +988,33 @@ async function importUpdate(app) {
   assert.equal(imported.json().version, 1)
 }
 
+async function checkTouchNavigation(browser, base) {
+  const context = await browser.newContext(devices['Pixel 7'])
+  try {
+    const page = await context.newPage()
+    await page.goto(base)
+    await page.getByRole('heading', { name: '平假名入门' }).waitFor()
+    const chartTab = page.getByRole('button', { name: '50音', exact: true })
+    const nav = page.getByRole('navigation', { name: '主导航' })
+    const navTop = (await nav.boundingBox()).y
+    await chartTab.tap()
+    await page.waitForURL('**/chart')
+    await page.getByRole('heading', { name: '五十音图' }).waitFor()
+    assert.equal(await chartTab.getAttribute('aria-current'), 'page')
+    const style = await chartTab.evaluate(button => {
+      const computed = getComputedStyle(button)
+      return { filter: computed.filter, highlight: computed.webkitTapHighlightColor }
+    })
+    assert.deepEqual(style, { filter: 'none', highlight: 'rgba(0, 0, 0, 0)' })
+    assert.equal((await nav.boundingBox()).y, navTop)
+    await page.getByRole('button', { name: '首页', exact: true }).tap()
+    await page.waitForURL('**/')
+    await page.getByRole('heading', { name: '平假名入门' }).waitFor()
+  } finally {
+    await context.close()
+  }
+}
+
 async function checkGuestLicenses(browser, base) {
   const context = await browser.newContext({ viewport: { width: 320, height: 720 }, isMobile: true, hasTouch: true })
   try {
@@ -1028,6 +1055,7 @@ try {
   app = await createApp({ dataDir, adminUsername: admin.username, adminPassword: admin.password })
   const base = await app.listen({ host: '127.0.0.1', port: 0 })
   browser = await chromium.launch({ channel: process.env.HIYORI_CHROME_CHANNEL || 'chrome' })
+  await checkTouchNavigation(browser, base)
   await checkGuestLicenses(browser, base)
   await checkStudySounds(browser, base)
   await checkStudySounds(browser, base, devices['Pixel 7'])
