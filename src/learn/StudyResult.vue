@@ -82,14 +82,14 @@ onBeforeUnmount(() => {
       <h1 id="result-title" ref="heading" tabindex="-1">{{ title }}</h1>
       <dl class="metrics">
         <div class="metric gold">
-          <dt>完成题目</dt>
+            <dt aria-label="完成题目，按学习活动数量计算">完成题目 <small aria-hidden="true">· 活动</small></dt>
           <dd>
             <svg viewBox="0 0 28 28" aria-hidden="true"><path d="m14 2 3.5 7.4 8.2 1.2-5.8 5.7 1.4 8.2-7.3-3.9-7.3 3.9 1.4-8.2-5.8-5.7 8.2-1.2Z" fill="currentColor"/></svg>
             <strong :aria-label="String(stats.assessed)">{{ Math.round(stats.assessed * progress) }}</strong>
           </dd>
         </div>
         <div class="metric green">
-          <dt>首次正确率</dt>
+            <dt aria-label="首次正确率，按实际考核项计算，跳过会计入未正确项">首次正确率 <small aria-hidden="true">· 考核项</small></dt>
           <dd>
             <svg viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M23 13a10 10 0 1 1-8-9M18.5 13a5 5 0 1 1-4-4M14 14l7-7m0 0V3m0 4h4"/></svg>
             <strong :aria-label="accuracy === null ? '无考核题' : `${accuracy}%`">{{ accuracy === null ? '—' : `${Math.round(accuracy * progress)}%` }}</strong>
@@ -121,7 +121,7 @@ onBeforeUnmount(() => {
           <button type="button" aria-label="关闭详情" autofocus @click="sheet?.close()">×</button>
         </div>
         <dl v-if="detailRows.length" class="detail-rows">
-          <div v-for="[label, value] in detailRows" :key="label"><dt>{{ label }}</dt><dd>{{ value }}</dd></div>
+          <div v-for="[label, value] in detailRows" :key="label"><dt :aria-label="label === '首次独立答对' ? '首次独立答对，按实际考核项统计' : label === '首次配对正确率' ? '首次配对正确率，按配对项统计' : String(label)">{{ label }}</dt><dd>{{ value }}</dd></div>
         </dl>
         <div v-if="stats.pending" class="result-pending">
           <h3>待复习 · {{ stats.pending }} 题</h3>

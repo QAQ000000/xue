@@ -796,6 +796,11 @@ onBeforeUnmount(clearWrongPair)
   max-width: 460px;
   margin: 14px auto;
 }
+@media (max-width: 560px) {
+  .roman-input { gap: 2px; }
+  .study-keyboard { gap: 4px; margin-block: 8px; max-width: 350px; }
+  .study-keyboard .option { flex-basis: 44px; min-width: 44px; padding: 0; }
+}
 .study-keyboard .option {
   flex: 0 0 44px;
   min-width: 44px;
@@ -812,7 +817,7 @@ onBeforeUnmount(clearWrongPair)
 <template>
   <div class="learn-app" @click.capture="playClick" @pointerup.capture="sounds.prime()" @keydown.enter.capture="studyEnter">
     <LearnArt/>
-    <header v-if="!result"><div class="wrap">
+    <header v-if="!run || result"><div class="wrap">
       <button class="brand" type="button" aria-label="日和首页" @click="go('home')"><svg aria-hidden="true"><use href="#dog"/></svg>日和</button>
       <nav aria-label="主导航">
         <button v-for="entry in tabs" :key="entry.page" :class="{ active: activeTab === entry.page }" :aria-current="tab === entry.page ? 'page' : undefined" :data-study-click="entry.page !== tab || run ? '' : undefined" type="button" @click="go(entry.page)"><Icon :name="entry.icon"/>{{ entry.label }}</button>
@@ -835,7 +840,7 @@ onBeforeUnmount(clearWrongPair)
             <progress :max="lessonProgress.max" :value="lessonProgress.value" :aria-label="lesson ? '课程进度' : '练习进度'"/>
             <small>{{ Math.min(lessonProgress.value + 1, lessonProgress.max) }} / {{ lessonProgress.max }}</small>
           </div>
-          <div class="card">
+          <div class="card" :style="current.kind === 'input' ? { padding: '0 5px' } : undefined">
             <template v-if="current.kind === 'trace' && card">
               <h1>{{ current.supplement ? '先认识这个假名' : '跟着描一描' }}</h1>
               <p class="muted">{{ traceGuide.length }} 画　<button v-if="hasStandalonePronunciation(card[0])" type="button" lang="ja" @click="playCurrent(true)"><Icon name="sound"/> {{ card[0] }} · {{ card[1] }}</button><button v-else class="soft" type="button" @click="playCurrent(true)"><Icon name="sound"/> {{ card[0] }} · 播放例词</button></p>
@@ -857,8 +862,8 @@ onBeforeUnmount(clearWrongPair)
             </template>
             <template v-else-if="current.kind === 'input' && currentWord">
               <h1>试着拼出这个词</h1>
-              <button class="big" type="button" lang="ja" @click="speakWord(current.key)">{{ currentWord.display }}</button>
-              <p class="muted">{{ currentWord.zh }}</p>
+              <button class="big" :style="{ fontSize: '54px', lineHeight: '1.1', margin: '4px 0' }" type="button" lang="ja" @click="speakWord(current.key)">{{ currentWord.display }}</button>
+              <p class="muted" :style="{ margin: '2px 0 8px' }">{{ currentWord.zh }}</p>
               <label class="roman-input">输入罗马字<input ref="romanInput" v-model="inputValue" :disabled="busy || !!feedback" autocomplete="off" autocapitalize="none" spellcheck="false" inputmode="text" maxlength="128" @compositionstart="composingInput = true" @compositionend="composingInput = false" @keydown.enter="inputEnter"></label>
               <div class="study-keyboard" role="group" aria-label="罗马字练习键盘">
                 <button v-for="key in promptKeys" :key="key" class="option" type="button" :disabled="busy || !!feedback || composingInput" @click="updateInput(run.typed + key)">{{ key }}</button>
@@ -912,7 +917,7 @@ onBeforeUnmount(clearWrongPair)
               <button v-if="current.kind !== 'trace'" class="hint" type="button" :disabled="busy || !!wrongPair" @click="saveOutcome('revealed')">查看答案</button>
               <button class="hint" type="button" :disabled="busy || !!wrongPair" @click="saveOutcome('skipped', {}, true)">跳过</button>
             </div>
-            <div class="action">
+            <div class="action" :style="current.kind === 'input' ? { marginTop: '-4px' } : undefined">
               <button v-if="feedback || teaching" ref="continueButton" class="primary" type="button" :disabled="busy" :data-study-click="isLastQuestion ? undefined : ''" @click="advance">{{ isLastQuestion ? '完成' : '继续' }}</button>
               <button v-else-if="current.kind === 'trace'" class="primary" type="button" :disabled="busy || !written" @click="checkTrace">检查书写</button>
               <button v-else-if="current.kind === 'input'" class="primary" type="button" :disabled="busy || composingInput || !run.typed.trim()" @click="submitInput">检查拼写</button>
