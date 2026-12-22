@@ -747,7 +747,7 @@ async function checkGradedInput(browser, base) {
 }
 
 async function checkKeyboardContinuity(browser, base) {
-  const page = await browser.newPage({ viewport: { width: 1366, height: 900 } })
+  const page = await browser.newPage({ viewport: { width: 1366, height: 768 } })
   try {
     const register = await page.request.post(base + '/api/auth/register', { data: {
       username: 'keyboard_continuity', password, nickname: '键盘练习',
