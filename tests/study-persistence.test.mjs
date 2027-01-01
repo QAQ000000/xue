@@ -8,6 +8,92 @@ import { tsImport } from 'tsx/esm/api'
 const { createApp } = await tsImport('../server/src/app.ts', import.meta.url)
 const { createDb } = await tsImport('../server/src/db.ts', import.meta.url)
 const { newRun, nextQuestion, recordOutcome } = await tsImport('../src/learn/study-run.ts', import.meta.url)
+const { studyQuestions, restoreLegacy } = await tsImport('../src/learn/study-questions.ts', import.meta.url)
+
+test('supplemental lessons teach new material without overwriting the original completion', async t => {
+  const dataDir = await mkdtemp(join(tmpdir(), 'hiyori-supplement-'))
+  t.after(() => rm(dataDir, { recursive: true, force: true }))
+  let clock = new Date('2026-12-01T12:00:00Z')
+  const app = await createApp({ dataDir, studyDate: () => clock })
+  const { sqlite } = createDb(dataDir)
+  try {
+    const account = await app.inject({ method: 'POST', url: '/api/auth/register',
+      payload: { username: 'supplement_learner', password: 'study-test-password', nickname: '补学' } })
+    assert.equal(account.statusCode, 201)
+    const headers = { cookie: account.headers['set-cookie'].split(';')[0] }
+    const call = (method, url, payload) => app.inject({ method, url, headers, payload })
+    const progress = async () => (await call('GET', '/api/progress')).json()
+    const scope = 'lesson:hiragana:h01'
+    const save = (session, revision, mutationId, event, extra) => call('PUT', '/api/study/session',
+      { scope, session, revision, mutationId, event, complete: session.finished, restart: true, ...extra })
+    const run = (step, version, options) => newRun(studyQuestions([step], 'hiragana', 'h01', version), 'lesson', options)
+    const finish = (session, outcome) => {
+      const event = recordOutcome(session, outcome)
+      nextQuestion(session)
+      assert.equal(session.finished, true)
+      return event
+    }
+
+    // A prerequisite taught inside a normal lesson can also carry a per-question supplement flag.
+    const first = run({ kind: 'trace', key: 'a', supplement: true }, 0)
+    const skipped = finish(first, 'skipped')
+    const beforeCompletion = await save({ ...first, supplement: true }, 0, 'too-soon', skipped)
+    assert.equal(beforeCompletion.statusCode, 400)
+    assert.equal(beforeCompletion.json().error, 'invalid_study_supplement')
+    assert.deepEqual((await progress()).lessons, [])
+    assert.equal((await save(first, 0, 'first', skipped)).statusCode, 200)
+    const original = (await progress()).lessons[0]
+    assert.equal(original.independentCorrect, 0)
+    assert.equal(original.version, 0)
+    assert.equal(original.completed, true)
+
+    const updated = (await call('GET', '/api/courses/hiragana')).json()
+    updated.version = 1
+    updated.kana.sa = ['さ', 'sa']
+    updated.lessons[0].activities[0].items.push('sa')
+    sqlite.prepare("INSERT INTO course_packages VALUES ('hiragana',1,'new','digest',?)").run(JSON.stringify(updated))
+    sqlite.prepare("UPDATE course_stages SET version=1 WHERE id='hiragana'").run()
+    clock = new Date('2026-12-02T12:00:00Z')
+    const added = run({ kind: 'trace', key: 'sa', supplement: true }, 1, { supplement: true })
+    assert.equal((await save(added, 1, 'resume-point')).statusCode, 200)
+    const resumed = (await call('GET', '/api/study/session?scope=' + scope)).json().session
+    assert.equal(resumed.supplement, true)
+    const correct = finish(resumed, 'correct')
+    assert.equal((await save({ ...resumed, supplement: 'yes' }, 2, 'bad-mode', correct)).statusCode, 400)
+    assert.equal((await save({ ...resumed, supplement: false }, 2, 'changed-mode', correct)).statusCode, 409)
+    assert.deepEqual((await progress()).knowledgeIds, ['a'])
+    assert.equal((await save(resumed, 2, 'complete', correct)).statusCode, 200)
+    assert.equal((await save(resumed, 2, 'complete', correct)).json().revision, 3)
+    const after = await progress()
+    assert.deepEqual(after.lessons, [original])
+    assert.deepEqual(after.knowledgeIds.sort(), ['a', 'sa'])
+    assert.deepEqual((await call('GET', '/api/me')).json().checkins, ['2026-12-02', '2026-12-01'])
+    assert.deepEqual((await call('GET', '/api/study/pending')).json().activeLessons, [])
+    assert.deepEqual(sqlite.prepare('SELECT source, version FROM study_attempt_events ORDER BY id').all(), [
+      { source: 'lesson', version: 0 }, { source: 'supplement', version: 1 },
+    ])
+    const replay = run({ kind: 'trace', key: 'a' }, 1, { replay: true })
+    const replayed = finish(replay, 'correct')
+    assert.equal((await save(replay, 3, 'replay', replayed)).statusCode, 200)
+    assert.equal((await progress()).lessons[0].independentCorrect, 1)
+
+    // A migrated, word-only supplement must retire the legacy resume pointer and keep both scores.
+    const session = { id: 'old-supplement', supplement: true, index: 0, independent: 0, assisted: 0,
+      steps: [{ kind: 'word', key: 'station', supplement: true }] }
+    const legacy = await call('PUT', '/api/progress/h02', { completed: true, independentCorrect: 10, assistedCorrect: 2, session, version: 0 })
+    assert.equal(legacy.statusCode, 200)
+    const old = legacy.json().progress
+    const word = restoreLegacy(old.session, 'hiragana', 'h02', old.version)
+    const entry = finish(word, 'introduced')
+    assert.equal((await save(word, 0, 'legacy', entry, { scope: 'lesson:hiragana:h02' })).statusCode, 200)
+    const migrated = await progress()
+    assert.deepEqual(migrated.lessons.find(lesson => lesson.lessonId === 'h02'), { ...old, session: null })
+    assert.ok(migrated.knowledgeIds.includes('word/station'))
+  } finally {
+    sqlite.close()
+    await app.close()
+  }
+})
 
 test('study migration preserves legacy data and records retries exactly once', async (t) => {
   const dataDir = await mkdtemp(join(tmpdir(), 'hiyori-study-'))

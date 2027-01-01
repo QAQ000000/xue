@@ -1,6 +1,6 @@
 import strokeSource from '../../docs/stroke-data.js?raw'
 import type { Course, Lesson } from '../shared/course'
-import { hasStandalonePronunciation } from '../shared/pronunciation'
+import { inputPairGroups } from '../shared/pairing'
 
 export const strokePaths: Record<string, string[]> = JSON.parse(strokeSource.slice(strokeSource.indexOf('const strokeData =') + 'const strokeData ='.length)).paths
 
@@ -31,9 +31,7 @@ export type Attempt = {
   typed: string
 }
 
-export function lessonCards(lesson: Lesson) {
-  return lesson.activities.flatMap(activity => activity.type === 'teachTrace' ? activity.items : [])
-}
+export { taughtCards as lessonCards } from '../shared/course'
 
 export function supplementSteps(course: Course, lesson: Lesson, knownKeys: string[]) {
   return buildSteps(course, lesson, knownKeys).flatMap((step): Step[] => {
@@ -80,11 +78,7 @@ export function buildSteps(course: Course, lesson: Lesson, knownKeys: string[]) 
         steps.push({ kind, target, options })
       }
       if (activity.optionalInput) {
-        const keys = lessonCards(lesson).filter(key => known.has(key) && hasStandalonePronunciation(course.kana[key][0]))
-        for (let offset = 0; offset < keys.length; offset += 5) {
-          const group = keys.slice(offset, offset + 5)
-          if (group.length > 1) steps.push({ kind: 'pair', keys: group })
-        }
+        for (const keys of inputPairGroups(course, lesson, known)) steps.push({ kind: 'pair', keys })
         introduceWord(activity.optionalInput)
         steps.push({ kind: 'input', key: activity.optionalInput, strictRomaji: activity.strictRomaji })
       }

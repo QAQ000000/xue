@@ -23,6 +23,17 @@ function inspectErrors(page) {
   page.on('console', entry => { if (entry.type() === 'error' && !entry.text().includes('401 (Unauthorized)')) errors.push(entry.text()) })
 }
 
+function mockJapaneseVoice() {
+  window.utterances = []
+  window.SpeechSynthesisUtterance = class { constructor(text) { this.text = text } }
+  window.speechSynthesis.getVoices = () => [{ lang: 'ja-JP' }]
+  window.speechSynthesis.speak = utterance => {
+    window.utterances.push(utterance.text)
+    utterance.onstart?.()
+    utterance.onend?.()
+  }
+}
+
 async function drawGuide(page) {
   const strokes = await page.locator('.board g[stroke="#c3d8d3"] path').evaluateAll(paths => paths.map(path => {
     const length = path.getTotalLength()
@@ -190,6 +201,30 @@ async function checkMapStates(browser, base) {
   }
 }
 
+async function checkResultLayout(page) {
+  const layout = await page.locator('.result-actions').evaluate(actions => {
+    const nav = document.querySelector('header nav')
+    const limit = getComputedStyle(nav).position === 'fixed' ? nav.getBoundingClientRect().top : innerHeight
+    return {
+      fits: document.documentElement.scrollWidth <= innerWidth,
+      clipped: [...document.querySelectorAll('.metric dt')].filter(dt => dt.scrollWidth > dt.clientWidth).map(dt => dt.textContent),
+      cards: [...document.querySelectorAll('.metric dd')].map(card => card.getBoundingClientRect().top),
+      detailsVisible: (document.querySelector('.details-button')?.getBoundingClientRect().bottom ?? 0) <= actions.getBoundingClientRect().top,
+      bottomGap: limit - actions.getBoundingClientRect().bottom,
+      blocked: [...actions.querySelectorAll('button')].filter(button => {
+        const { x, y, width, height } = button.getBoundingClientRect()
+        return !button.contains(document.elementFromPoint(x + width / 2, y + height / 2))
+      }).map(button => button.textContent),
+    }
+  })
+  assert.ok(layout.fits)
+  assert.deepEqual(layout.clipped, [])
+  assert.ok(layout.detailsVisible)
+  assert.equal(new Set(layout.cards).size, 1)
+  assert.ok(Math.abs(layout.bottomGap) <= 1, 'result actions sit immediately above the bottom navigation or viewport edge')
+  assert.deepEqual(layout.blocked, [])
+}
+
 async function checkStudySounds(browser, base, phone) {
   const page = await browser.newPage(phone ?? { viewport: { width: 1366, height: 900 }, reducedMotion: 'reduce' })
   page.setDefaultTimeout(4000)
@@ -231,6 +266,7 @@ async function checkStudySounds(browser, base, phone) {
       window.speechSynthesis.getVoices = () => [{ lang: 'ja-JP' }]
       window.speechSynthesis.cancel = () => { window.studyPromptPlaying = false }
       window.speechSynthesis.speak = utterance => {
+        utterance.onstart?.()
         window.studySoundEvents.push({ name: utterance.text, at: performance.now() })
         if (utterance.text === 'う') window.studyPromptPlaying = true
         else setTimeout(() => utterance.onend?.(), 20)
@@ -327,16 +363,9 @@ async function checkStudySounds(browser, base, phone) {
     const metrics = await page.locator('.metric strong').allTextContents()
     assert.deepEqual(metrics.slice(0, 2), ['6', '17%'])
     assert.match(metrics[2], /^\d+:\d{2}$/)
-    for (const width of phone ? [390, 320] : [1366]) {
-      await page.setViewportSize({ width, height: phone ? 720 : 900 })
-      const layout = await page.locator('.result-actions').evaluate(dock => ({
-        cards: [...document.querySelectorAll('.metric')].map(card => card.getBoundingClientRect().top),
-        dockBottom: dock.getBoundingClientRect().bottom,
-        fits: document.documentElement.scrollWidth <= innerWidth,
-        height: innerHeight,
-      }))
-      assert.ok(layout.fits && Math.abs(layout.height - layout.dockBottom) <= 1)
-      assert.equal(new Set(layout.cards).size, 1)
+    for (const [width, height] of phone ? [[880, 540], [768, 720], [390, 720], [320, 568], [320, 720]] : [[881, 900], [1366, 900]]) {
+      await page.setViewportSize({ width, height })
+      await checkResultLayout(page)
       if (phone && width === 390 && process.env.HIYORI_RESULT_SCREENSHOT) await page.screenshot({ path: process.env.HIYORI_RESULT_SCREENSHOT })
     }
     if (phone) {
@@ -438,6 +467,7 @@ async function checkStudyTimer(browser, base) {
 
 async function checkLegacyRound(browser, base) {
   const page = await browser.newPage()
+  await page.addInitScript(mockJapaneseVoice)
   const scope = 'lesson:hiragana:h01'
   try {
     inspectErrors(page)
@@ -741,6 +771,9 @@ async function checkGradedInput(browser, base) {
     assert.deepEqual((await page.locator('.metric strong').allTextContents()).slice(0, 2), ['3', '33%'])
     await page.getByRole('button', { name: '查看详情' }).tap()
     await page.getByRole('dialog', { name: '学习详情' }).getByText('原地重试答对', { exact: true }).waitFor()
+    await page.getByRole('button', { name: '关闭详情' }).tap()
+    await page.getByRole('button', { name: '返回地图' }).tap()
+    await page.getByRole('button', { name: '再练一次' }).waitFor()
   } finally {
     await page.close()
   }
@@ -1229,6 +1262,12 @@ async function checkGuestLicenses(browser, base) {
     assert.match(await card.innerText(), /© Ulrich Apel.*\n+.*提取笔画路径并调整展示线宽和笔顺动画/s)
     assert.equal(await card.getByRole('link', { name: 'KanjiVG r20260714' }).getAttribute('href'), 'https://github.com/KanjiVG/kanjivg/releases/tag/r20260714')
     assert.equal(await card.getByRole('link', { name: 'CC BY-SA 3.0' }).getAttribute('href'), 'https://creativecommons.org/licenses/by-sa/3.0/')
+    const creditsLink = page.getByRole('link', { name: '逐条发音来源与许可' })
+    assert.equal(await creditsLink.getAttribute('href'), '/course-audio-credits.txt')
+    const credits = await page.request.get(new URL('/course-audio-credits.txt', base).href)
+    assert.equal(credits.status(), 200)
+    const lines = await credits.text()
+    for (const name of ['Fukujinzuke', 'Kanji alive', 'VOICEVOX:四国めたん']) assert.ok(lines.includes(name))
     assert.equal(await page.getByRole('link', { name: '音效来源' }).getAttribute('href'), '/sound-credits.txt')
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 320)
     await page.getByRole('link', { name: '返回关于日和' }).tap()
@@ -1267,12 +1306,8 @@ try {
   const page = await desktop.newPage()
   page.setDefaultTimeout(4000)
   inspectErrors(page)
-  await page.addInitScript(() => {
-    window.utterances = []
-    window.SpeechSynthesisUtterance = class { constructor(text) { this.text = text } }
-    window.speechSynthesis.getVoices = () => [{ lang: 'ja-JP' }]
-    window.speechSynthesis.speak = utterance => window.utterances.push(utterance.text)
-  })
+  await page.addInitScript(mockJapaneseVoice)
+  await mobile.addInitScript(mockJapaneseVoice)
   await page.goto(base)
   await page.getByRole('heading', { name: '平假名入门' }).waitFor()
   const hero = page.locator('.hero')
@@ -1377,13 +1412,27 @@ try {
   await continueLesson(page, { lessonId: 'h02' })
   await page.getByRole('heading', { name: '阶段完成！' }).waitFor()
   await page.waitForFunction(() => window.utterances.includes('えき。'))
+  await page.setViewportSize({ width: 390, height: 844 })
+  await checkResultLayout(page)
   await page.getByRole('button', { name: '返回地图' }).click()
+  const readProgress = async () => (await page.request.get(base + '/api/progress')).json()
+  const firstLesson = progress => progress.lessons.find(row => row.stageId === 'hiragana' && row.lessonId === 'h01')
+  const beforeSupplement = await readProgress()
+  assert.equal(firstLesson(beforeSupplement).version, 0)
+  assert.ok(!beforeSupplement.knowledgeIds.includes('word/morning'))
   await page.getByRole('button', { name: /补充学习.*1 项/ }).click()
   await page.getByRole('heading', { name: '读一读这个词' }).waitFor()
   assert.match(await page.locator('.lesson .card').innerText(), /あさ/)
   await page.getByRole('button', { name: '完成', exact: true }).click()
   await page.getByRole('heading', { name: '补学完成！' }).waitFor()
+  const afterSupplement = await readProgress()
+  assert.deepEqual(firstLesson(afterSupplement), firstLesson(beforeSupplement))
+  assert.ok(afterSupplement.knowledgeIds.includes('word/morning'))
+  await checkResultLayout(page)
   await page.getByRole('button', { name: '返回地图' }).click()
+  await page.locator('.stop').first().getByRole('button', { name: '再练一次' }).waitFor()
+  assert.equal(await page.getByRole('button', { name: /补充学习/ }).count(), 0)
+  await page.setViewportSize({ width: 1366, height: 900 })
 
   await phone.setViewportSize({ width: 320, height: 720 })
   await phone.reload()
@@ -1395,7 +1444,9 @@ try {
   await continueLesson(phone, { practice: true, failFirstChoice: true })
   await phone.getByRole('heading', { name: '复习完成！' }).waitFor()
   assert.equal((await savedRun(phone, true)).source, 'mistakes')
-  await phone.goto(base + '/practice')
+  await checkResultLayout(phone)
+  await phone.getByRole('button', { name: '返回练习' }).tap()
+  await phone.getByRole('heading', { name: '练习', exact: true }).waitFor()
   await phone.getByRole('button', { name: /开始强化/ }).click()
   await phone.locator('.lesson-progress').waitFor()
   await continueLesson(phone, { practice: true, failFirstChoice: true })

@@ -39,6 +39,8 @@ npm run test:browser
 
 如需检查生产构建，运行 `npm start` 后访问 3000。正式课程包格式、试玩和审核流程见 [课程文档](course/README.md)。整体进度见 [开发进度](DEVELOPMENT_PROGRESS.md)。
 
+学习端通过 `PUT /api/study/session` 保存学习进度。仍调用旧接口 `POST /api/events` 的客户端必须为每次真实作答提供独立的 `eventId`（1 至 128 个字符），重发同一次作答时复用该值。缺少标识或标识为空时返回 HTTP 400，不记录学习事件和打卡。
+
 ## 数据备份与恢复
 
 整个 `data/` 目录是一个备份单元，包含 SQLite、课程的在用和历史版本及其素材。使用 `HIYORI_DATA_DIR` 时，以该配置指向的宿主机目录为准。

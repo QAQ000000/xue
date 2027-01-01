@@ -7,6 +7,8 @@ import { tsImport } from 'tsx/esm/api'
 import { ZipFile } from 'yazl'
 
 const { createApp } = await tsImport('../server/src/app.ts', import.meta.url)
+const { newRun, nextQuestion, recordOutcome } = await tsImport('../src/learn/study-run.ts', import.meta.url)
+const { studyQuestions } = await tsImport('../src/learn/study-questions.ts', import.meta.url)
 const credentials = { username: 'maintainer', password: 'package-test-phrase-24' }
 const pilotPath = new URL('../course/pilot.json', import.meta.url)
 
@@ -27,12 +29,148 @@ async function packageFixture(version, arrange = () => {}) {
   files['manifest.json'] = manifest
   files[manifest.knowledge] = { kana: pilot.kana, words: pilot.words }
   const zip = new ZipFile()
-  for (const [file, value] of Object.entries(files)) zip.addBuffer(Buffer.from(JSON.stringify(value)), file)
+  for (const [file, value] of Object.entries(files)) zip.addBuffer(Buffer.isBuffer(value) ? value : Buffer.from(JSON.stringify(value)), file)
   zip.end()
   const chunks = []
   for await (const chunk of zip.outputStream) chunks.push(chunk)
   return Buffer.concat(chunks)
 }
+
+async function courseImporter(app) {
+  const login = await app.inject({ method: 'POST', url: '/api/auth/login', payload: credentials })
+  assert.equal(login.statusCode, 200)
+  const cookie = login.headers['set-cookie'].split(';')[0]
+  const sendPackage = payload => app.inject({
+    method: 'POST', url: '/api/admin/stages/hiragana/import',
+    headers: { cookie, 'content-type': 'application/zip' }, payload,
+  })
+  return { cookie, sendPackage }
+}
+
+test('course updates keep learned words and spelling mistakes tied to the original word', async () => {
+  const dataDir = await mkdtemp(path.join(tmpdir(), 'hiyori-words-'))
+  const app = await createApp({ dataDir, adminUsername: credentials.username, adminPassword: credentials.password })
+  try {
+    const { sendPackage } = await courseImporter(app)
+    const learner = await app.inject({ method: 'POST', url: '/api/auth/register',
+      payload: { username: 'reader', password: 'course-reader-test', nickname: '读者' } })
+    assert.equal(learner.statusCode, 201)
+    const headers = { cookie: learner.headers['set-cookie'].split(';')[0] }
+    const read = async url => {
+      const response = await app.inject({ url, headers })
+      assert.equal(response.statusCode, 200, response.body)
+      return response.json()
+    }
+    const scope = 'lesson:hiragana:h01'
+    const run = newRun(studyQuestions([{ kind: 'word', key: 'home' }, { kind: 'input', key: 'home' }], 'hiragana', 'h01', 0), 'lesson')
+    const save = async (revision, event) => {
+      nextQuestion(run)
+      const response = await app.inject({ method: 'PUT', url: '/api/study/session', headers,
+        payload: { scope, revision, mutationId: event.instanceId, event, session: run, complete: run.finished } })
+      assert.equal(response.statusCode, 200, response.body)
+    }
+    await save(0, recordOutcome(run, 'introduced'))
+    await save(1, recordOutcome(run, 'incorrect', { answer: 'xxx', expected: 'ie', reason: 'spelling' }))
+    const progress = await read('/api/progress')
+    const mistakes = await read('/api/study/mistakes')
+    assert.deepEqual(progress.knowledgeIds, ['word/home'])
+    assert.equal(mistakes.items[0].expected, 'ie')
+
+    const above = { display: 'うえ', reading: 'うえ', input: 'うえ', zh: '上面' }
+    const invalid = await sendPackage(await packageFixture(1, ({ pilot }) => { pilot.words.home = above }))
+    assert.equal(invalid.statusCode, 400)
+    assert.equal(invalid.json().error, 'invalid_package')
+    assert.match(invalid.json().message, /词条.*home/)
+    assert.equal((await read('/api/courses/hiragana')).version, 0)
+
+    const revise = ({ pilot }) => {
+      pilot.words.home.zh = '家，住宅'
+      pilot.words.above = above
+      const activities = pilot.lessons[0].activities
+      const original = activities.find(activity => activity.type === 'word')
+      original.seconds = 45
+      original.prompt = '读一读「いえ」，选出第二拍。'
+      activities.splice(2, 0, { ...original, word: 'above', prompt: '「うえ」的第二拍是哪一个？' })
+    }
+    assert.deepEqual((await sendPackage(await packageFixture(1, revise))).json(), { status: 'imported', version: 1 })
+    const current = await read('/api/courses/hiragana')
+    assert.equal(current.words.home.zh, '家，住宅')
+    assert.deepEqual(current.words.above, above)
+    for (const field of ['display', 'reading', 'input']) {
+      const rejected = await sendPackage(await packageFixture(2, fixture => {
+        revise(fixture)
+        fixture.pilot.words.home[field] = above[field]
+      }))
+      assert.equal(rejected.statusCode, 400, field)
+      assert.match(rejected.json().message, /词条.*home/)
+    }
+    assert.deepEqual(await read('/api/courses/hiragana'), current)
+    assert.deepEqual(await read('/api/progress'), progress)
+    assert.deepEqual(await read('/api/study/mistakes'), mistakes)
+  } finally {
+    await app.close()
+    await rm(dataDir, { recursive: true, force: true })
+  }
+})
+
+test('course import rejects unplayable activities and invalid audio without replacing the current package', async () => {
+  const dataDir = await mkdtemp(path.join(tmpdir(), 'hiyori-preflight-'))
+  const app = await createApp({ dataDir, adminUsername: credentials.username, adminPassword: credentials.password })
+  try {
+    const { sendPackage } = await courseImporter(app)
+    const spelling = (pilot, input) => {
+      pilot.words.long = { display: 'き', reading: 'き', input, zh: '树' }
+      pilot.lessons[1].activities.find(activity => activity.optionalInput).optionalInput = 'long'
+    }
+    const audio = ({ manifest, files }, file, bytes) => {
+      manifest.assets['sound/a'] = file
+      files[file] = bytes
+    }
+    const wave = await readFile(new URL('../src/learn/sounds/click.wav', import.meta.url))
+    const valid = await packageFixture(1, fixture => {
+      spelling(fixture.pilot, 'き'.repeat(64))
+      audio(fixture, 'audio/sample.wav', wave)
+    })
+    assert.deepEqual((await sendPackage(valid)).json(), { status: 'imported', version: 1 })
+
+    const reject = async (arrange, reason) => {
+      const response = await sendPackage(await packageFixture(2, fixture => {
+        spelling(fixture.pilot, 'き'.repeat(64))
+        arrange(fixture)
+      }))
+      assert.equal(response.statusCode, 400, response.body)
+      assert.equal(response.json().error, 'invalid_package')
+      assert.match(response.json().message, reason)
+    }
+    await reject(({ pilot }) => {
+      pilot.lessons.push({ id: 'h03', title: '空关', requires: ['h02'], activities: [{ type: 'summary', seconds: 600 }] })
+    }, /h03.*结算/)
+    for (const question of [['listen', 'xtsu', 'xtsu', 'e'], ['read', 'e', 'xtsu', 'e']]) {
+      await reject(({ pilot }) => {
+        pilot.kana.xtsu = ['っ', 'xtsu']
+        pilot.lessons[0].activities[0].items.push('xtsu')
+        pilot.lessons[0].activities[1].questions[0] = question
+      }, /h01.*っ/)
+    }
+    await reject(({ pilot }) => { pilot.kana.i[1] = 'e' }, /h01.*读音/)
+    await reject(({ pilot }) => {
+      pilot.lessons[0].activities[1].questions = [['read', 'e', 'a', 'e']]
+      pilot.lessons[0].activities[3].questions = [['read', 'i', 'u', 'i']]
+      pilot.kana.i[1] = 'e'
+    }, /h01.*配对.*读音/)
+    for (const input of ['い'.repeat(129), 'き'.repeat(65)]) {
+      await reject(({ pilot }) => { pilot.words.long.input = input }, /h02.*long.*128/)
+    }
+    await reject(fixture => audio(fixture, 'audio/sample.mp3', Buffer.from('not-audio!!')), /sample\.mp3/)
+    await reject(fixture => audio(fixture, 'audio/sample.ogg', wave), /sample\.ogg/)
+    const current = (await app.inject('/api/courses/hiragana')).json()
+    assert.equal(current.version, 1)
+    assert.deepEqual((await app.inject(current.assets['sound/a'])).rawPayload, wave)
+  } finally {
+    await app.close()
+    await rm(dataDir, { recursive: true, force: true })
+  }
+})
 
 test('ZIP imports activate an intact edition and backups restore data and old assets', async () => {
   const root = await mkdtemp(path.join(tmpdir(), 'hiyori-course-'))
@@ -41,13 +179,7 @@ test('ZIP imports activate an intact edition and backups restore data and old as
   const restored = path.join(root, 'restored')
   let app = await createApp({ dataDir, adminUsername: credentials.username, adminPassword: credentials.password })
   try {
-    const login = await app.inject({ method: 'POST', url: '/api/auth/login', payload: credentials })
-    assert.equal(login.statusCode, 200)
-    const cookie = login.headers['set-cookie'].split(';')[0]
-    const sendPackage = payload => app.inject({
-      method: 'POST', url: '/api/admin/stages/hiragana/import',
-      headers: { cookie, 'content-type': 'application/zip' }, payload,
-    })
+    const { cookie, sendPackage } = await courseImporter(app)
     const read = async (url) => {
       const response = await app.inject(url)
       assert.equal(response.statusCode, 200)

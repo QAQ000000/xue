@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { and, asc, count, desc, eq, ne, or, sql } from 'drizzle-orm'
+import { and, asc, count, desc, eq, inArray, ne, or, sql } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
 import { stableId } from '../../src/shared/course.js'
@@ -7,7 +7,7 @@ import { requireAdmin, userProfileFields } from './auth.js'
 import { getCourse } from './course.js'
 import type { AppDb } from './db.js'
 import { getStreak, listCheckins } from './learning.js'
-import { courseGrades, courseStages, lessonProgress, sessions, users } from './schema.js'
+import { checkins, courseGrades, courseStages, lessonProgress, sessions, users } from './schema.js'
 
 const editItem = z.object({ name: z.string().trim().min(1).max(32), position: z.number().int().min(1).max(10_000).optional() })
 const createItem = editItem.extend({ id: stableId.optional() })
@@ -44,6 +44,53 @@ function reorder(
   ordered.splice(position - 1, 0, { id, position })
   ordered.forEach((item, index) => {
     if (item.id === id || item.position !== index + 1) write(item.id, index + 1)
+  })
+}
+
+function learnerLessons(store: AppDb, userId: number) {
+  const { db, sqlite } = store
+  const progress = db.select({
+    stageId: lessonProgress.stageId, lessonId: lessonProgress.lessonId, version: lessonProgress.version,
+    completed: lessonProgress.completed, currentActivity: lessonProgress.currentActivity,
+    independentCorrect: lessonProgress.independentCorrect, assistedCorrect: lessonProgress.assistedCorrect,
+    updatedAt: lessonProgress.updatedAt,
+    legacyActive: sql<number>`${lessonProgress.session} IS NOT NULL`,
+    legacySupplement: sql<number | null>`json_extract(${lessonProgress.session}, '$.supplement')`,
+  }).from(lessonProgress).where(eq(lessonProgress.userId, userId)).orderBy(desc(lessonProgress.updatedAt)).all()
+  const active = sqlite.prepare(`SELECT scope, json_extract(session,'$.queue[0].version') AS version,
+      json_extract(session,'$.cursor') AS cursor, json_extract(session,'$.supplement') AS supplement
+    FROM study_attempt_sessions WHERE user_id=? AND scope LIKE 'lesson:%' AND json_extract(session,'$.finished')=0`)
+    .all(userId) as { scope: string; version: number; cursor: number | null; supplement: number | null }[]
+  if (!active.length && !progress.length) return []
+  const stages = new Map(db.select({ id: courseStages.id, name: courseStages.name }).from(courseStages).all().map(s => [s.id, s.name]))
+  const titles = new Map<string, Map<string, string>>()
+  function lessonTitle(stage: string, lesson: string, version: number) {
+    const key = stage + '/' + version
+    if (!titles.has(key)) {
+      const course = getCourse(store, stage, version)
+      titles.set(key, new Map(course?.lessons.map(item => [item.id, item.title])))
+    }
+    return titles.get(key)?.get(lesson) ?? '关卡名称不可用'
+  }
+
+  // A warmup can reference an earlier lesson. The scope identifies the lesson being studied.
+  const records = new Map(progress.map(row => [`lesson:${row.stageId}:${row.lessonId}`, row]))
+  const attempts = new Map(active.map(row => [row.scope, row]))
+  return [...new Set([...attempts.keys(), ...records.keys()])].map(scope => {
+    const [, stageId, lessonId] = scope.split(':')
+    const saved = records.get(scope)
+    const attempt = attempts.get(scope)
+    const completed = saved?.completed ?? false
+    const version = attempt?.version ?? saved!.version
+    const supplement = attempt ? attempt.supplement : saved?.legacySupplement
+    const status = !completed ? 'learning' : !attempt && !saved?.legacyActive ? 'completed' : supplement ? 'supplement' : 'replay'
+    return {
+      stageId, stageName: stages.get(stageId), lessonId, version, lessonTitle: lessonTitle(stageId, lessonId, version),
+      completed, status, currentActivity: attempt?.cursor ?? saved?.currentActivity ?? 0,
+      completedTitle: saved?.completed && saved.version !== version ? lessonTitle(stageId, lessonId, saved.version) : null,
+      independentCorrect: saved?.independentCorrect ?? 0, assistedCorrect: saved?.assistedCorrect ?? 0,
+      updatedAt: saved?.updatedAt ?? null,
+    }
   })
 }
 
@@ -124,11 +171,18 @@ export function registerAdmin(app: FastifyInstance, appDb: AppDb, today: () => s
     return { id, gradeId: current.gradeId, name, position, version: current.version, lessonCount: current.lessonCount, importedAt: current.importedAt }
   })
 
-  function learnerStats(user: { id: number }) {
-    const days = listCheckins(appDb, user.id)
-    const completedLessons = db.select({ count: count() }).from(lessonProgress)
-      .where(and(eq(lessonProgress.userId, user.id), eq(lessonProgress.completed, true))).get()!.count
-    return { streak: getStreak(days, today()), completedLessons }
+  function withLearnerStats<T extends { id: number }>(rows: T[]) {
+    if (!rows.length) return []
+    const ids = rows.map(row => row.id)
+    const completed = db.select({ userId: lessonProgress.userId, total: count() }).from(lessonProgress)
+      .where(and(inArray(lessonProgress.userId, ids), eq(lessonProgress.completed, true))).groupBy(lessonProgress.userId).all()
+    const counts = new Map(completed.map(row => [row.userId, row.total]))
+    const days = new Map<number, string[]>(ids.map(id => [id, []]))
+    for (const row of db.select().from(checkins).where(inArray(checkins.userId, ids)).orderBy(desc(checkins.day)).all()) {
+      days.get(row.userId)!.push(row.day)
+    }
+    const day = today()
+    return rows.map(user => ({ ...user, streak: getStreak(days.get(user.id)!, day), completedLessons: counts.get(user.id) ?? 0 }))
   }
 
   app.get('/api/admin/users', admin, async (request, reply) => {
@@ -145,7 +199,7 @@ export function registerAdmin(app: FastifyInstance, appDb: AppDb, today: () => s
     const total = db.select({ count: count() }).from(users).where(filter).get()!.count
     const rows = db.select(userProfileFields).from(users).where(filter)
       .orderBy(desc(users.lastSeenAt), desc(users.id)).limit(pageSize).offset((page - 1) * pageSize).all()
-    return { users: rows.map(user => ({ ...user, ...learnerStats(user) })), total, page, pageSize }
+    return { users: withLearnerStats(rows), total, page, pageSize }
   })
 
   app.get('/api/admin/users/:id', admin, async (request, reply) => {
@@ -156,17 +210,7 @@ export function registerAdmin(app: FastifyInstance, appDb: AppDb, today: () => s
     const user = db.select(userProfileFields).from(users).where(eq(users.id, id)).get()
     if (!user) return reply.code(404).send({ error: 'user_not_found' })
     const { page, pageSize } = query.data
-    const lessons = db.select({
-      stageId: lessonProgress.stageId,
-      stageName: courseStages.name,
-      lessonId: lessonProgress.lessonId,
-      completed: lessonProgress.completed,
-      currentActivity: lessonProgress.currentActivity,
-      independentCorrect: lessonProgress.independentCorrect,
-      assistedCorrect: lessonProgress.assistedCorrect,
-      updatedAt: lessonProgress.updatedAt,
-    }).from(lessonProgress).innerJoin(courseStages, eq(lessonProgress.stageId, courseStages.id))
-      .where(eq(lessonProgress.userId, id)).orderBy(desc(lessonProgress.updatedAt)).all()
+    const lessons = learnerLessons(appDb, id)
     const days = listCheckins(appDb, id)
     return {
       user: { ...user, streak: getStreak(days, today()), completedLessons: lessons.filter(lesson => lesson.completed).length },
@@ -192,6 +236,6 @@ export function registerAdmin(app: FastifyInstance, appDb: AppDb, today: () => s
       if (saved && input.data.disabled) tx.delete(sessions).where(eq(sessions.userId, id)).run()
       return saved
     })
-    return updated ? { ...updated, ...learnerStats(updated) } : reply.code(403).send({ error: 'admin_state_protected' })
+    return updated ? withLearnerStats([updated])[0] : reply.code(403).send({ error: 'admin_state_protected' })
   })
 }

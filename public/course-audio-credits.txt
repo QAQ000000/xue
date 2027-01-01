@@ -1,0 +1,259 @@
+日和 · 五十音课程发音
+
+本清单覆盖平假名第 2 版与片假名第 1 版。平假名第 1 版所用的两行单音和「いえ」「えき」沿用同一来源。
+
+真人录音
+
+Kitsunebi 对原录音剪去首尾静音、均衡响度并转换为单声道 MP3，日和仅更改文件名。共用录音的字形并列显示。
+来源说明　https://www.kitsunebi.study/licenses/#audio
+逐条清单　https://www.kitsunebi.study/audio/manifest.json
+CC BY 4.0　https://creativecommons.org/licenses/by/4.0/
+CC0 1.0　https://creativecommons.org/publicdomain/zero/1.0/
+
+Lingua Libre · Wikimedia Commons
+下列每条附录音者、许可和原始文件页。
+
+あ／ア　Fukujinzuke　CC BY 4.0
+https://commons.wikimedia.org/w/index.php?title=File:LL-Q5287_(jpn)-Fukujinzuke-%E3%81%82.wav&oldid=1283584846
+
+い／イ　Fukujinzuke　CC BY 4.0
+https://commons.wikimedia.org/w/index.php?title=File:LL-Q5287_(jpn)-Fukujinzuke-%E3%81%84.wav&oldid=1289619605
+
+う／ウ　Fukujinzuke　CC BY 4.0
+https://commons.wikimedia.org/w/index.php?title=File:LL-Q5287_(jpn)-Fukujinzuke-%E3%81%86.wav&oldid=1283611643
+
+え／エ　Fukujinzuke　CC BY 4.0
+https://commons.wikimedia.org/w/index.php?title=File:LL-Q5287_(jpn)-Fukujinzuke-%E3%81%88.wav&oldid=1283599139
+
+お／オ　Fukujinzuke　CC BY 4.0
+https://commons.wikimedia.org/w/index.php?title=File:LL-Q5287_(jpn)-Fukujinzuke-%E3%81%8A.wav&oldid=1283597864
+
+か／カ　Fukujinzuke　CC BY 4.0
+https://commons.wikimedia.org/w/index.php?title=File:LL-Q5287_(jpn)-Fukujinzuke-%E3%81%8B.wav&oldid=1283597255
+
+き／キ　Fukujinzuke　CC BY 4.0
+https://commons.wikimedia.org/w/index.php?title=File:LL-Q5287_(jpn)-Fukujinzuke-%E3%81%8D.wav&oldid=1283583324
+
+く／ク　Fukujinzuke　CC BY 4.0
+https://commons.wikimedia.org/w/index.php?title=File:LL-Q5287_(jpn)-Fukujinzuke-%E3%81%8F.wav&oldid=1283610673
+
+け／ケ　Fukujinzuke　CC BY 4.0
+https://commons.wikimedia.org/w/index.php?title=File:LL-Q5287_(jpn)-Fukujinzuke-%E3%81%91.wav&oldid=1288807586
+
+こ／コ　Fukujinzuke　CC BY 4.0
+https://commons.wikimedia.org/w/index.php?title=File:LL-Q5287_(jpn)-Fukujinzuke-%E3%81%93.wav&oldid=1283603928
+
+さ／サ　Fukujinzuke　CC BY 4.0
+https://commons.wikimedia.org/w/index.php?title=File:LL-Q5287_(jpn)-Fukujinzuke-%E3%81%95.wav&oldid=1283610676
+
+し／シ　Fukujinzuke　CC BY 4.0
+https://commons.wikimedia.org/w/index.php?title=File:LL-Q5287_(jpn)-Fukujinzuke-%E3%81%97.wav&oldid=1283586891
+
+す／ス　Fukujinzuke　CC BY 4.0
+https://commons.wikimedia.org/w/index.php?title=File:LL-Q5287_(jpn)-Fukujinzuke-%E3%81%99.wav&oldid=1283610683
+
+せ／セ　Fukujinzuke　CC BY 4.0
+https://commons.wikimedia.org/w/index.php?title=File:LL-Q5287_(jpn)-Fukujinzuke-%E3%81%9B.wav&oldid=1288810448
+
+そ／ソ　Fukujinzuke　CC BY 4.0
+https://commons.wikimedia.org/w/index.php?title=File:LL-Q5287_(jpn)-Fukujinzuke-%E3%81%9D.wav&oldid=1288818236
+
+た／タ　Fukujinzuke　CC BY 4.0
+https://commons.wikimedia.org/w/index.php?title=File:LL-Q5287_(jpn)-Fukujinzuke-%E3%81%9F.wav&oldid=1288804868
+
+ち／チ　Fukujinzuke　CC BY 4.0
+https://commons.wikimedia.org/w/index.php?title=File:LL-Q5287_(jpn)-Fukujinzuke-%E3%81%A1.wav&oldid=1283611111
+
+つ／ツ　Fukujinzuke　CC BY 4.0
+https://commons.wikimedia.org/w/index.php?title=File:LL-Q5287_(jpn)-Fukujinzuke-%E3%81%A4.wav&oldid=1288804872
+
+て／テ　Fukujinzuke　CC BY 4.0
+https://commons.wikimedia.org/w/index.php?title=File:LL-Q5287_(jpn)-Fukujinzuke-%E3%81%A6.wav&oldid=1283587414
+
+と／ト　Fukujinzuke　CC BY 4.0
+https://commons.wikimedia.org/w/index.php?title=File:LL-Q5287_(jpn)-Fukujinzuke-%E3%81%A8.wav&oldid=1283597404
+
+な／ナ　Fukujinzuke　CC BY 4.0
+https://commons.wikimedia.org/w/index.php?title=File:LL-Q5287_(jpn)-Fukujinzuke-%E3%81%AA.wav&oldid=1283601130
+
+に／ニ　Fukujinzuke　CC BY 4.0
+https://commons.wikimedia.org/w/index.php?title=File:LL-Q5287_(jpn)-Fukujinzuke-%E3%83%8B.wav&oldid=1289156632
+
+ぬ／ヌ　Fukujinzuke　CC BY 4.0
+https://commons.wikimedia.org/w/index.php?title=File:LL-Q5287_(jpn)-Fukujinzuke-%E3%81%AC.wav&oldid=1288820163
+
+ね／ネ　Fukujinzuke　CC BY 4.0
+https://commons.wikimedia.org/w/index.php?title=File:LL-Q5287_(jpn)-Fukujinzuke-%E3%81%AD.wav&oldid=1283611120
+
+の／ノ　Fukujinzuke　CC BY 4.0
+https://commons.wikimedia.org/w/index.php?title=File:LL-Q5287_(jpn)-Fukujinzuke-%E3%81%AE.wav&oldid=1283592340
+
+は／ハ　Fukujinzuke　CC BY 4.0
+https://commons.wikimedia.org/w/index.php?title=File:LL-Q5287_(jpn)-Fukujinzuke-%E3%81%AF.wav&oldid=1283593624
+
+ひ／ヒ　Fukujinzuke　CC BY 4.0
+https://commons.wikimedia.org/w/index.php?title=File:LL-Q5287_(jpn)-Fukujinzuke-%E3%81%B2.wav&oldid=1283604836
+
+ふ／フ　Fukujinzuke　CC BY 4.0
+https://commons.wikimedia.org/w/index.php?title=File:LL-Q5287_(jpn)-Fukujinzuke-%E3%81%B5.wav&oldid=1283605351
+
+へ／ヘ　Fukujinzuke　CC BY 4.0
+https://commons.wikimedia.org/w/index.php?title=File:LL-Q5287_(jpn)-Fukujinzuke-%E3%81%B8.wav&oldid=1283601466
+
+ほ／ホ　Fukujinzuke　CC BY 4.0
+https://commons.wikimedia.org/w/index.php?title=File:LL-Q5287_(jpn)-Fukujinzuke-%E3%81%BB.wav&oldid=1288804898
+
+ま／マ　Fukujinzuke　CC BY 4.0
+https://commons.wikimedia.org/w/index.php?title=File:LL-Q5287_(jpn)-Fukujinzuke-%E3%81%BE.wav&oldid=1288810469
+
+み／ミ　Fukujinzuke　CC BY 4.0
+https://commons.wikimedia.org/w/index.php?title=File:LL-Q5287_(jpn)-Fukujinzuke-%E3%81%BF.wav&oldid=1288807597
+
+む／ム　Fukujinzuke　CC BY 4.0
+https://commons.wikimedia.org/w/index.php?title=File:LL-Q5287_(jpn)-Fukujinzuke-%E3%82%80.wav&oldid=1288823874
+
+め／メ　Fukujinzuke　CC BY 4.0
+https://commons.wikimedia.org/w/index.php?title=File:LL-Q5287_(jpn)-Fukujinzuke-%E3%82%81.wav&oldid=1283605640
+
+も／モ　Fukujinzuke　CC BY 4.0
+https://commons.wikimedia.org/w/index.php?title=File:LL-Q5287_(jpn)-Fukujinzuke-%E3%82%82.wav&oldid=1283611127
+
+や／ヤ　Fukujinzuke　CC BY 4.0
+https://commons.wikimedia.org/w/index.php?title=File:LL-Q5287_(jpn)-Fukujinzuke-%E3%82%84.wav&oldid=1283601632
+
+ゆ／ユ　Fukujinzuke　CC BY 4.0
+https://commons.wikimedia.org/w/index.php?title=File:LL-Q5287_(jpn)-Fukujinzuke-%E3%82%86.wav&oldid=1288820176
+
+よ／ヨ　Fukujinzuke　CC BY 4.0
+https://commons.wikimedia.org/w/index.php?title=File:LL-Q5287_(jpn)-Fukujinzuke-%E3%82%88.wav&oldid=1288807601
+
+ら／ラ　Fukujinzuke　CC BY 4.0
+https://commons.wikimedia.org/w/index.php?title=File:LL-Q5287_(jpn)-Fukujinzuke-%E3%82%89.wav&oldid=1288810472
+
+り／リ　Fukujinzuke　CC BY 4.0
+https://commons.wikimedia.org/w/index.php?title=File:LL-Q5287_(jpn)-Fukujinzuke-%E3%82%8A.wav&oldid=1288820179
+
+る／ル　Fukujinzuke　CC BY 4.0
+https://commons.wikimedia.org/w/index.php?title=File:LL-Q5287_(jpn)-Fukujinzuke-%E3%82%8B.wav&oldid=1288807616
+
+れ／レ　Fukujinzuke　CC BY 4.0
+https://commons.wikimedia.org/w/index.php?title=File:LL-Q5287_(jpn)-Fukujinzuke-%E3%82%8C.wav&oldid=1288807625
+
+ろ／ロ　Fukujinzuke　CC BY 4.0
+https://commons.wikimedia.org/w/index.php?title=File:LL-Q5287_(jpn)-Fukujinzuke-%E3%82%8D.wav&oldid=1288807629
+
+わ／ワ　Fukujinzuke　CC BY 4.0
+https://commons.wikimedia.org/w/index.php?title=File:LL-Q5287_(jpn)-Fukujinzuke-%E3%82%8F.wav&oldid=1283587134
+
+ん／ン　Fukujinzuke　CC BY 4.0
+https://commons.wikimedia.org/w/index.php?title=File:LL-Q5287_(jpn)-Fukujinzuke-%E3%82%93.wav&oldid=1283611142
+
+が／ガ　Fukujinzuke　CC BY 4.0
+https://commons.wikimedia.org/w/index.php?title=File:LL-Q5287_(jpn)-Fukujinzuke-%E3%81%8C.wav&oldid=1288810434
+
+ご／ゴ　Fukujinzuke　CC BY 4.0
+https://commons.wikimedia.org/w/index.php?title=File:LL-Q5287_(jpn)-Fukujinzuke-%E3%81%94.wav&oldid=1288807582
+
+じ／ジ　Fukujinzuke　CC BY 4.0
+https://commons.wikimedia.org/w/index.php?title=File:LL-Q5287_(jpn)-Fukujinzuke-%E3%81%98.wav&oldid=1288838222
+
+ぞ／ゾ　Fukujinzuke　CC BY 4.0
+https://commons.wikimedia.org/w/index.php?title=File:LL-Q5287_(jpn)-Fukujinzuke-%E3%81%9E.wav&oldid=1289168398
+
+だ／ダ　Fukujinzuke　CC BY 4.0
+https://commons.wikimedia.org/w/index.php?title=File:LL-Q5287_(jpn)-Fukujinzuke-%E3%81%A0.wav&oldid=1288820164
+
+で／デ　Fukujinzuke　CC BY 4.0
+https://commons.wikimedia.org/w/index.php?title=File:LL-Q5287_(jpn)-Fukujinzuke-%E3%81%A7.wav&oldid=1289090036
+
+ど／ド　Fukujinzuke　CC BY 4.0
+https://commons.wikimedia.org/w/index.php?title=File:LL-Q5287_(jpn)-Fukujinzuke-%E3%81%A9.wav&oldid=1289151728
+
+ば／バ　Fukujinzuke　CC BY 4.0
+https://commons.wikimedia.org/w/index.php?title=File:LL-Q5287_(jpn)-Fukujinzuke-%E3%81%B0.wav&oldid=1289151782
+
+び／ビ　Fukujinzuke　CC BY 4.0
+https://commons.wikimedia.org/w/index.php?title=File:LL-Q5287_(jpn)-Fukujinzuke-%E3%81%B3.wav&oldid=1289169459
+
+もも（桃）　Fukujinzuke　CC BY 4.0
+https://commons.wikimedia.org/w/index.php?title=File:LL-Q5287_(jpn)-Fukujinzuke-%E6%A1%83.wav&oldid=1288821516
+
+おねえさん（お姉さん）　Fukujinzuke　CC BY 4.0
+https://commons.wikimedia.org/w/index.php?title=File:LL-Q5287_(jpn)-Fukujinzuke-%E3%81%8A%E5%A7%89%E3%81%95%E3%82%93.wav&oldid=1289079875
+
+りょこう（旅行）　Fukujinzuke　CC BY 4.0
+https://commons.wikimedia.org/w/index.php?title=File:LL-Q5287_(jpn)-Fukujinzuke-%E6%97%85%E8%A1%8C.wav&oldid=1288846564
+
+カメラ　葵心　CC0 1.0
+https://commons.wikimedia.org/w/index.php?title=File:LL-Q5287_(jpn)-%E8%91%B5%E5%BF%83-%E3%82%AB%E3%83%A1%E3%83%A9.wav&oldid=1219691058
+
+ワイン　葵心　CC0 1.0
+https://commons.wikimedia.org/w/index.php?title=File:LL-Q5287_(jpn)-%E8%91%B5%E5%BF%83-%E3%83%AF%E3%82%A4%E3%83%B3.wav&oldid=1114982524
+
+コーヒー　Fukujinzuke　CC BY 4.0
+https://commons.wikimedia.org/w/index.php?title=File:LL-Q5287_(jpn)-Fukujinzuke-%E3%82%B3%E3%83%BC%E3%83%92%E3%83%BC.wav&oldid=1283541572
+
+ケーキ　Fukujinzuke　CC BY 4.0
+https://commons.wikimedia.org/w/index.php?title=File:LL-Q5287_(jpn)-Fukujinzuke-%E3%82%B1%E3%83%BC%E3%82%AD.wav&oldid=1288832662
+
+ミルク　Fukujinzuke　CC BY 4.0
+https://commons.wikimedia.org/w/index.php?title=File:LL-Q5287_(jpn)-Fukujinzuke-%E3%83%9F%E3%83%AB%E3%82%AF.wav&oldid=1288833681
+
+Kanji alive · CC BY 4.0
+录音者为日语母语者，来源未单列姓名。
+版本　kanji-data-media e1e24d39fc43
+https://github.com/kanjialive/kanji-data-media#examples-audio
+https://media.kanjialive.com/examples_audio/audio-opus.zip
+
+いえ（家）　ie_06_g.opus
+えき（駅）　(kaku)eki_06_a.opus
+すし（寿司）　(su)shi_06_g.opus
+あさ（朝）　chou-asa_06_d.opus
+ねこ（猫）　neko_06_b.opus
+いぬ（犬）　inu_06_c.opus
+なつ（夏）　natsu_06_d.opus
+はな（花）　hana(bi)_06_f.opus
+ふね（船）　sen-fune_06_f.opus
+ほし（星）　hoshi_06_i.opus
+みみ（耳）　mimi_06_b.opus
+まめ（豆）　mame_06_e.opus
+やま（山）　yama_06_e.opus
+ゆき（雪）　setsu-yuki_06_d.opus
+よこ（横）　yoko_06_c.opus
+くるま（車）　kuruma_06_f.opus
+さくら（桜）　sakura(nbou)_06_b.opus
+とり（鳥）　(haku)chou_06_g.opus
+ほん（本）　hon-moto_06_a.opus
+ごはん（御飯）　meshi_06_a.opus
+かぜ（風）　kaze_06_f.opus
+でんわ（電話）　wa-hana(su)_06_a.opus
+ぶた（豚）　buta_06_d.opus
+きっぷ（切符）　setsu-ki(ru)_06_j.opus
+くうき（空気）　sora_06_c.opus
+せんせい（先生）　sen-saki_06_a.opus
+こうえん（公園）　ooyake_06_a.opus
+きゃく（客）　(rai)kyaku_06_a.opus
+ぎゅうにゅう（牛乳）　gyuu-ushi_06_a.opus
+だいず（大豆）　mame_06_d.opus
+きっさてん（喫茶店）　cha_06_f.opus
+りょうり（料理）　ryou(ri)_06_a.opus
+イス（椅子）　shi-ko_06_h.opus
+
+合成语音
+
+VOICEVOX:四国めたん（ノーマル）
+使用 VOICEVOX Engine 0.26.2 在本机合成，均衡音量后转换为 MP3。合成语音的使用和再授权须遵守软件及音源的使用条款，保留署名，并要求后续使用者继续遵守相同条件。
+https://voicevox.hiroshiba.jp/term/
+https://zunko.jp/con_ongen_kiyaku.html
+
+平假名单音
+ぎ、ぐ、げ、ざ、ず、ぜ、ぶ、べ、ぼ、ぱ、ぴ、ぷ、ぺ、ぽ
+
+平假名词语
+たこ、つき、わに、いぬを、かき、かぎ、ちぢむ、つづく、ばら、ぱん、きて、きって、おばさん、おばあさん、おじいさん、おおきい
+
+片假名单音
+ギ、グ、ゲ、ザ、ズ、ゼ、ブ、ベ、ボ、パ、ピ、プ、ペ、ポ
+
+片假名词语
+アイ、ウウ、カカオ、カキ、アイス、テスト、タコ、テニス、ツナ、ソフト、ホタテ、メモ、セミ、タイヤ、ユカタ、レタス、インク、グラス、サングラス、ザクロ、ドア、チヂミ、ミカヅキ、パン、ペン、カバン、ビデオ、カップ、チケット、スプーン、ソース、チョコ、シャツ、ニュース、キャンプ、アイスコーヒー、チーズ

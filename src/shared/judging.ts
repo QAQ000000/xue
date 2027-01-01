@@ -1,3 +1,4 @@
+import type { Course } from './course.js'
 import { HANDWRITING_MIN_COVERAGE, HANDWRITING_PASS } from './handwriting.js'
 import type { StudyErrorReason } from './study.js'
 
@@ -28,6 +29,13 @@ export function gradeTrace(score: number, coverage: number | undefined, retried 
     outcome: retried ? 'incorrect' : 'retry_available',
     reason: coverage !== undefined && coverage < HANDWRITING_MIN_COVERAGE ? 'trace_coverage' : 'trace_similarity',
   }
+}
+
+export const romanInputLimit = 128
+
+export function readingInputTokens(course: Course, key: string) {
+  const glyphs = new Map(Object.values(course.kana))
+  return [...(course.words[key]?.input ?? '')].map(glyph => glyphs.get(glyph) ?? glyph)
 }
 
 export function normalizeRomanInput(value: string) {

@@ -15,6 +15,12 @@ defineProps<{ licenses: boolean }>()
         <p>字形与笔顺取自 <a href="https://github.com/KanjiVG/kanjivg/releases/tag/r20260714">KanjiVG r20260714</a> © Ulrich Apel。</p>
         <p>日和提取笔画路径并调整展示线宽和笔顺动画，改编数据按 <a href="https://creativecommons.org/licenses/by-sa/3.0/">CC BY-SA 3.0</a> 共享。</p>
       </section>
+      <section class="card license-card">
+        <h2>五十音课程发音</h2>
+        <p>真人录音来自 Lingua Libre 和 Kanji alive，由 <a href="https://www.kitsunebi.study/licenses/#audio">Kitsunebi</a> 处理。</p>
+        <p>部分读音由 <a href="https://zunko.jp/con_ongen_kiyaku.html" lang="ja">VOICEVOX:四国めたん</a> 合成。</p>
+        <p><a href="/course-audio-credits.txt">逐条发音来源与许可</a></p>
+      </section>
       <a class="card settings-link" href="/sound-credits.txt">音效来源 <Icon name="arrow"/></a>
     </template>
     <template v-else>

@@ -28,7 +28,7 @@ const eventInput = z.object({
   correct: z.boolean(),
   usedHint: z.boolean().default(false),
   knowledgeIds: z.array(knowledgeIdentifier).max(100).default([]),
-  eventId: z.string().min(1).max(128).optional(),
+  eventId: z.string().min(1).max(128).refine(id => id.trim().length > 0),
 })
 
 export function createStudyCalendar(timeZone: string, clock = () => new Date()) {

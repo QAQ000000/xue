@@ -4,7 +4,9 @@ import { lstat, readdir, readFile } from 'node:fs/promises'
 import path from 'node:path'
 import { knowledgeSchema, lessonSchema, manifestSchema, strokeSchema } from '../../src/shared/course.js'
 import type { Course, CourseManifest } from '../../src/shared/course.js'
-import { validChoices } from '../../src/shared/judging.js'
+import { readingInputTokens, romanInputLimit, validChoices } from '../../src/shared/judging.js'
+import { inputPairGroups } from '../../src/shared/pairing.js'
+import { hasStandalonePronunciation } from '../../src/shared/pronunciation.js'
 
 export const limit = { files: 1500, file: 16 * 1024 * 1024, total: 96 * 1024 * 1024, zip: 64 * 1024 * 1024 }
 export const entryName = /^(?:manifest\.json|(?:lessons|knowledge)\/[a-z0-9_-]+\.json|audio\/[A-Za-z0-9_-]+\.(?:mp3|ogg|wav|m4a)|images\/[A-Za-z0-9_-]+\.(?:png|webp|jpe?g)|strokes\/[A-Za-z0-9_-]+\.json)$/
@@ -56,11 +58,56 @@ export async function readCoursePackage(root: string) {
   const lessons = await Promise.all(manifest.lessons.map(file => parseJson(root, file, lessonSchema)))
   const course: Course = { ...knowledge, lessons, courseId: manifest.courseId, version: manifest.version, assets: manifest.assets }
   validateContent(manifest, course)
-  for (const [key, file] of Object.entries(course.assets)) {
-    if (key.startsWith('trace/')) await parseJson(root, file, strokeSchema)
-    else ensure((await lstat(path.join(root, file))).size > 0, '素材文件为空 ' + file)
+  for (const file of new Set(Object.values(course.assets))) {
+    if (file.startsWith('strokes/')) await parseJson(root, file, strokeSchema)
+    else if (file.startsWith('audio/')) {
+      ensure(hasAudioHeader(file, await readFile(path.join(root, file))), '音频格式与文件名不符或内容不完整：' + file)
+    } else ensure((await lstat(path.join(root, file))).size > 0, '素材文件为空 ' + file)
   }
   return { manifest, course, files }
+}
+
+// Check the declared container, not whether every audio frame can be decoded.
+function hasAudioHeader(file: string, data: Buffer) {
+  const tag = (offset: number, value: string) => data.toString('latin1', offset, offset + value.length) === value
+  switch (path.extname(file)) {
+    case '.wav':
+      return data.length > 44 && (tag(0, 'RIFF') || tag(0, 'RF64') || tag(0, 'RIFX')) &&
+        tag(8, 'WAVE') && data.includes('fmt ') && data.includes('data')
+    case '.ogg':
+      return tag(0, 'OggS') && data[4] === 0 && data[26] > 0 && data.length > 27 + data[26]
+    case '.m4a':
+      return tag(4, 'ftyp') && data.includes('moov') && data.includes('mdat')
+    case '.mp3': {
+      // ID3v2 uses four 7-bit size bytes and may include a separate 10-byte footer.
+      let frame = 0
+      if (tag(0, 'ID3')) {
+        const size = data.subarray(6, 10)
+        if (size.length !== 4 || size.some(byte => byte >= 128)) return false
+        frame = 10 + size.reduce((total, byte) => total * 128 + byte, 0)
+        if (data[3] === 4 && (data[5] & 0x10)) frame += 10
+      }
+      if (data.length <= frame + 4) return false
+      const header = data.readUInt16BE(frame)
+      const sync = header >> 5
+      const version = (header >> 3) & 3
+      const layer = (header >> 1) & 3
+      const bitrate = data[frame + 2] >> 4
+      const sampleRate = (data[frame + 2] >> 2) & 3
+      return sync === 0x7ff && version !== 1 && layer === 1 && bitrate !== 15 && sampleRate !== 3
+    }
+    default: return false
+  }
+}
+
+function checkReadings(course: Course, choices: string[], label: string) {
+  const readings = new Set<string>()
+  for (const key of choices) {
+    const [glyph, reading] = course.kana[key]
+    ensure(hasStandalonePronunciation(glyph), label + '「' + glyph + '」需要放在词中练习')
+    ensure(!readings.has(reading), label + '选项读音重复：' + reading)
+    readings.add(reading)
+  }
 }
 
 function validateContent(manifest: CourseManifest, course: Course) {
@@ -94,8 +141,10 @@ function validateContent(manifest: CourseManifest, course: Course) {
       const label = '关卡 ' + lesson.id + '：'
       ensure(new Set(lesson.requires).size === lesson.requires.length, label + '前置关卡重复')
       ensure(lesson.activities.at(-1)?.type === 'summary' && lesson.activities.filter(a => a.type === 'summary').length === 1, label + '必须以一次结算结束')
+      ensure(lesson.activities.length > 1, label + '结算前至少需要一个学习活动')
       if (manifest.minutesPerLesson) ensure(lesson.activities.reduce((sum, a) => sum + a.seconds, 0) === manifest.minutesPerLesson * 60, label + '用时与清单不符')
-      for (const activity of lesson.activities) {
+      for (const [index, activity] of lesson.activities.entries()) {
+        const activityLabel = label + '活动 ' + (index + 1) + '：'
         if (activity.type === 'teachTrace') {
           ensure(new Set(activity.items).size === activity.items.length, label + '字卡重复')
           for (const id of activity.items) {
@@ -104,9 +153,11 @@ function validateContent(manifest: CourseManifest, course: Course) {
             taught.add(id)
           }
         }
-        if ('questions' in activity) for (const [, answer, ...choices] of activity.questions) {
-          ensure(validChoices(answer, choices), label + '题目答案或选项错误')
-          ensure(choices.every(key => known.has(key)), label + '题目使用未教过的字卡')
+        if ('questions' in activity) for (const [number, [, answer, ...choices]] of activity.questions.entries()) {
+          const questionLabel = activityLabel + '第 ' + (number + 1) + ' 题：'
+          ensure(validChoices(answer, choices), questionLabel + '题目答案或选项错误')
+          ensure(choices.every(key => known.has(key)), questionLabel + '题目使用未教过的字卡')
+          checkReadings(course, choices, questionLabel)
         }
         if (activity.type === 'sentence') {
           const available = new Set([...known].map(id => course.kana[id][0]))
@@ -123,6 +174,10 @@ function validateContent(manifest: CourseManifest, course: Course) {
             ensure(known.has(activity.answer) && activity.choices.every(key => known.has(key)), label + '拼读题使用未教过的字卡')
             ensure(validChoices(activity.answer, activity.choices), label + '拼读题答案或选项错误')
             ensure([...word.reading][activity.answerIndex ?? 1] === course.kana[activity.answer][0], label + '拼读题答案与词条读音不符')
+          } else {
+            const length = readingInputTokens(course, wordId).join('').length
+            ensure(length <= romanInputLimit, activityLabel + '词条 ' + wordId + ' 的罗马字答案超过 ' + romanInputLimit + ' 个字符')
+            for (const keys of inputPairGroups(course, lesson, known)) checkReadings(course, keys, activityLabel + '配对题')
           }
         }
       }
@@ -155,5 +210,11 @@ export function assertCompatible(oldCourse: Course, nextCourse: Course) {
   ensure(!missing.length, '更新包缺少原有内容：' + missing.join('、'))
   for (const [id, [oldGlyph]] of Object.entries(oldCourse.kana)) {
     ensure(oldGlyph === nextCourse.kana[id][0], '已有字卡标识被用于其他字形：' + id)
+  }
+  // 已学记录和拼写错题按词条标识关联。中文释义可修订，日语内容不能换成另一个词。
+  for (const [id, before] of Object.entries(oldCourse.words)) {
+    const after = nextCourse.words[id]
+    ensure(before.display === after.display && before.reading === after.reading && before.input === after.input,
+      '词条 ' + id + ' 的展示、读音或输入答案已更改。请保留原词，为新词使用新标识。')
   }
 }

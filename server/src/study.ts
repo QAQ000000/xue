@@ -1,12 +1,14 @@
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
 import { stableId } from '../../src/shared/course.js'
+import { romanInputLimit } from '../../src/shared/judging.js'
 import { pairItem, pairOptions } from '../../src/shared/pairing.js'
 import { knowledgeBeforeLesson, leadingReviews, matchesReview, validWarmupQuestion } from '../../src/shared/review.js'
 import { isCorrectOutcome, studyErrorReasons } from '../../src/shared/study.js'
 import { requireUser } from './auth.js'
 import { getCourse } from './course.js'
 import { migrate, type AppDb } from './db.js'
+import { checkedLessonScore, InvalidStudyScore } from './study-score.js'
 
 const kinds = z.enum(['trace', 'word', 'sentence', 'listen', 'read', 'beat', 'pair', 'input'])
 const sources = z.enum(['lesson', 'mistakes', 'weakness'])
@@ -38,14 +40,15 @@ const stats = z.object({
   pairs: z.object({ total: counter, firstCorrect: counter, firstWrong: counter, retryCorrect: counter }).optional(),
 }).passthrough()
 const activeTime = z.object({ scope, id: token, activeMs: counter })
-const draft = z.object({ scope, id: token, cursor: counter, revision: counter, typed: z.string().max(128), draftVersion })
+const draft = z.object({ scope, id: token, cursor: counter, revision: counter, typed: z.string().max(romanInputLimit), draftVersion })
 const session = z.object({
   id: token, source: sources, queue: z.array(question).min(1).max(5000), stats, finished: z.boolean().default(false),
+  supplement: z.boolean().optional(),
   nextQueue: z.array(question).max(5000).optional(), pendingIds: z.array(z.string().max(7000)).max(5000).optional(),
   pendingQuestions: z.array(question).max(5000).optional(), activeMs: counter.optional(),
   cursor: counter.optional(), round: counter.optional(), transition: z.boolean().optional(),
   hint: z.boolean().optional(), feedback: event.nullable().optional(), failedTrace: z.number().int().min(0).max(2).optional(),
-  typed: z.string().max(128).optional(), draftVersion: draftVersion.optional(),
+  typed: z.string().max(romanInputLimit).optional(), draftVersion: draftVersion.optional(),
   inputRetried: z.boolean().optional(), inputRetryReason: errorReason.optional(),
   format: z.literal(2).optional(),
   total: counter.optional(), exercisesCompleted: counter.optional(),
@@ -159,6 +162,10 @@ export function registerStudy(app: FastifyInstance, store: AppDb, today: () => s
       ...change.session.reappearanceCandidates?.map(item => item.question) ?? [],
       ...(change.session.feedback ? [change.session.feedback.question] : []), ...(change.event ? [change.event.question] : []),
       ...change.pairEvents?.map(entry => entry.question) ?? []]
+    if (change.session.supplement && (!main || questionRefs.some(item =>
+      item.placement === 'warmup' || (item.kind !== 'trace' && item.kind !== 'word')))) {
+      return reply.code(400).send({ error: 'invalid_study_supplement' })
+    }
     if (change.session.cursor !== undefined &&
       (change.session.finished ? change.session.cursor !== change.session.queue.length : change.session.cursor >= change.session.queue.length)) {
       return reply.code(400).send({ error: 'invalid_study_cursor' })
@@ -204,14 +211,18 @@ export function registerStudy(app: FastifyInstance, store: AppDb, today: () => s
         }
       }
     }
-    const result = sqlite.transaction(() => {
+    const applyChange = sqlite.transaction(() => {
       const existing = getSession(user, change.scope)
       if (sqlite.prepare('SELECT 1 FROM study_mutations WHERE user_id=? AND scope=? AND mutation_id=?').get(user, change.scope, change.mutationId)) return existing
       const replaced = existing.session && existing.session.id !== change.session.id
       if (existing.revision !== change.revision || (replaced && !(change.restart && existing.session.finished)) ||
         (existing.session?.finished && !replaced)) return null
       if (!replaced && existing.session && ((main && existing.session.queue[0]?.version !== version) ||
+        Boolean(existing.session.supplement) !== Boolean(change.session.supplement) ||
         (existing.session.format === 2 && change.session.format !== 2))) return null
+      if (change.session.supplement && (!existing.session || replaced) && !sqlite.prepare(
+        'SELECT 1 FROM lesson_progress WHERE user_id=? AND stage_id=? AND lesson_id=? AND completed=1',
+      ).get(user, stage, lesson)) return 'invalid_study_supplement' as const
       if (!replaced && existing.session?.activeMs !== undefined) {
         change.session.activeMs = Math.max(change.session.activeMs ?? 0, existing.session.activeMs)
       }
@@ -226,15 +237,19 @@ export function registerStudy(app: FastifyInstance, store: AppDb, today: () => s
       const day = today()
       if (change.event) recordEvent(user, change, change.event, now, day)
       for (const entry of change.pairEvents ?? []) recordEvent(user, change, entry, now, day)
-      if (change.complete && main) {
-        const { firstCorrect, legacyAssisted = 0 } = change.session.stats
-        const { assisted } = sqlite.prepare(`SELECT count(*) AS assisted FROM study_attempt_events
-          WHERE user_id=? AND attempt_id=? AND source='lesson' AND round=0 AND outcome='hint_correct'
-          AND (kind!='pair' OR json_extract(question,'$.target') IS NULL)`).get(user, change.session.id) as { assisted: number }
+      // Include this mutation's events in the check. A failed check rolls back their side effects too.
+      const score = change.complete && main
+        ? checkedLessonScore(sqlite, user, change.scope, change.session, replaced ? null : existing.session)
+        : null
+      if (change.complete && change.session.supplement) {
+        // Only legacy clients stored a supplement's resume pointer on the original completion.
+        sqlite.prepare(`UPDATE lesson_progress SET session=NULL WHERE user_id=? AND stage_id=? AND lesson_id=?
+          AND json_extract(session,'$.supplement')=1`).run(user, stage, lesson)
+      } else if (score) {
         sqlite.prepare(`INSERT INTO lesson_progress (user_id,stage_id,lesson_id,completed,current_activity,independent_correct,assisted_correct,version,session,updated_at)
           VALUES (?,?,?,1,0,?,?,?,NULL,?) ON CONFLICT(user_id,stage_id,lesson_id) DO UPDATE SET completed=1,session=NULL,
           independent_correct=max(independent_correct,excluded.independent_correct), assisted_correct=max(assisted_correct,excluded.assisted_correct),
-          version=excluded.version,updated_at=excluded.updated_at`).run(user, stage, lesson, firstCorrect, assisted + legacyAssisted, version, now)
+          version=excluded.version,updated_at=excluded.updated_at`).run(user, stage, lesson, score.firstCorrect, score.assisted, version, now)
       }
       const revision = existing.revision + 1
       sqlite.prepare(`INSERT INTO study_attempt_sessions VALUES (?,?,?,?)
@@ -242,7 +257,14 @@ export function registerStudy(app: FastifyInstance, store: AppDb, today: () => s
         .run(user, change.scope, revision, JSON.stringify(change.session))
       sqlite.prepare('INSERT INTO study_mutations VALUES (?,?,?,?)').run(user, change.scope, change.mutationId, revision)
       return { revision, session: change.session }
-    }).immediate()
+    })
+    let result
+    try {
+      result = applyChange.immediate()
+    } catch (error) {
+      if (!(error instanceof InvalidStudyScore)) throw error
+      return reply.code(400).send({ error: 'invalid_study_score' })
+    }
     if (!result) return reply.code(409).send({ error: 'study_conflict', ...getSession(user, change.scope) })
     if (typeof result === 'string') return reply.code(400).send({ error: result })
     return result
@@ -250,6 +272,7 @@ export function registerStudy(app: FastifyInstance, store: AppDb, today: () => s
 
   function recordEvent(user: number, change: z.infer<typeof mutation>, entry: z.infer<typeof event>, now: string, day: string) {
     const item = entry.question
+    const source = item.placement === 'warmup' ? 'warmup' : change.session.supplement ? 'supplement' : change.session.source
     const key = [user, item.stageId, item.lessonId, item.id] as const
     if (entry.outcome === 'trace_failed' && sqlite.prepare(`SELECT 1 FROM study_attempt_events
       WHERE user_id=? AND attempt_id=? AND instance_id=? AND outcome='trace_failed' AND coalesce(immediate_retry,0)=?`)
@@ -257,7 +280,7 @@ export function registerStudy(app: FastifyInstance, store: AppDb, today: () => s
     const stored = sqlite.prepare(`INSERT OR IGNORE INTO study_attempt_events
       (user_id,scope,attempt_id,instance_id,stage_id,lesson_id,question_id,version,kind,source,outcome,round,question,answer,expected,score,created_at,day,immediate_retry,error_reason)
       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(user, change.scope, change.session.id, entry.instanceId, item.stageId, item.lessonId, item.id,
-      item.version, item.kind, item.placement === 'warmup' ? 'warmup' : change.session.source, entry.outcome, entry.round,
+      item.version, item.kind, source, entry.outcome, entry.round,
       JSON.stringify(item), entry.answer ?? null, entry.expected ?? null, entry.score ?? null, now, day,
       change.session.format === 2 ? Number(!!entry.immediateRetry) : null, entry.reason ?? null)
     if (!stored.changes) return

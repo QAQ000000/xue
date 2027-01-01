@@ -1,5 +1,6 @@
 import type { StudyQuestion } from '../shared/study'
 import type { Course } from '../shared/course'
+import { readingInputTokens } from '../shared/judging'
 import type { Attempt, Step } from './model'
 import { newRun, recordOutcome, restoreStudyRun } from './study-run'
 
@@ -47,11 +48,6 @@ export function restoreLegacy(legacy: Attempt, stageId: string, lessonId: string
     }
   }
   return run
-}
-
-export function readingInputTokens(course: Course, key: string) {
-  const glyphs = new Map(Object.values(course.kana))
-  return [...(course.words[key]?.input ?? '')].map(glyph => glyphs.get(glyph) ?? glyph)
 }
 
 export function expectedAnswer(question: StudyQuestion, course: Course) {

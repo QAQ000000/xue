@@ -8,9 +8,14 @@ interface Item { id: string; name: string; position: number }
 interface Stage extends Item { version: number; lessonCount: number; importedAt: string | null }
 interface Grade extends Item { stages: Stage[] }
 interface User { id: number; username: string; nickname: string; role: string; disabled: boolean; streak: number; completedLessons: number; createdAt: string; lastSeenAt: string }
+const activityNames = { learning: '学习中', replay: '重练中', supplement: '补学中', completed: '已通关' }
+interface LessonRecord {
+  stageId: string; stageName: string; lessonId: string; lessonTitle: string; completedTitle: string | null
+  status: keyof typeof activityNames; completed: boolean; independentCorrect: number; assistedCorrect: number
+}
 interface UserDetails {
   user: User
-  lessons: { stageId: string; stageName: string; lessonId: string; completed: boolean; currentActivity: number; independentCorrect: number; assistedCorrect: number }[]
+  lessons: LessonRecord[]
   checkins: string[]
   totalCheckins: number
 }
@@ -78,6 +83,8 @@ function closeDetail() {
   detailRequest++
   activeUser.value = null
   detail.value = null
+  detailLoading.value = false
+  drawerError.value = ''
   restoreFocus()
 }
 function clearModal() {
@@ -227,8 +234,10 @@ function openDetail(user: User) {
   activeUser.value = user
   detailTab.value = 'profile'
   dayPage.value = 1
-  loadDetail()
 }
+watch(detailTab, tab => {
+  if (tab !== 'profile' && !detail.value && !detailLoading.value) void loadDetail()
+})
 function detailTabProps(name: string) {
   return {
     id: 'admin-tab-' + name,
@@ -364,17 +373,26 @@ onMounted(readAccess)
         <NDrawerContent :title="activeUser?.nickname || '用户资料'" closable>
           <NAlert v-if="drawerError" type="error">{{ drawerError }}</NAlert>
           <NTabs v-if="activeUser" v-model:value="detailTab" type="line">
-            <NTabPane name="profile" tab="基本资料" :tab-props="detailTabProps('profile')" id="admin-panel-profile" role="tabpanel" aria-labelledby="admin-tab-profile"><dl class="admin-details"><dt>账号</dt><dd>@{{ activeUser.username }}</dd><dt>账号状态</dt><dd>{{ activeUser.disabled ? '已停用' : '启用中' }}</dd><dt>注册时间</dt><dd>{{ date(activeUser.createdAt) }}</dd><dt>最近登录</dt><dd>{{ date(activeUser.lastSeenAt) }}</dd></dl></NTabPane>
+            <NTabPane name="profile" tab="基本资料" :tab-props="detailTabProps('profile')" id="admin-panel-profile" role="tabpanel" aria-labelledby="admin-tab-profile"><dl class="admin-details"><dt>账号</dt><dd>@{{ activeUser.username }}</dd><dt>账号状态</dt><dd>{{ activeUser.disabled ? '已停用' : '启用中' }}</dd><dt>注册时间</dt><dd>{{ date(activeUser.createdAt) }}</dd><dt>最近活跃</dt><dd>{{ date(detail?.user.lastSeenAt ?? activeUser.lastSeenAt) }}</dd></dl></NTabPane>
             <NTabPane name="progress" tab="学习记录" :tab-props="detailTabProps('progress')" id="admin-panel-progress" role="tabpanel" aria-labelledby="admin-tab-progress">
               <p v-if="detailLoading" role="status">正在加载…</p>
-              <p v-else-if="!detail?.lessons.length">暂无学习记录。</p>
-              <ul v-else class="admin-records"><li v-for="item in detail.lessons" :key="item.stageId + '/' + item.lessonId"><strong>{{ item.stageName }} · {{ item.lessonId }}</strong><span>{{ item.completed ? '已通关' : '学习中' }} · 独立 {{ item.independentCorrect }} · 辅助 {{ item.assistedCorrect }}</span></li></ul>
+              <p v-else-if="detail && !detail.lessons.length">暂无学习记录。</p>
+              <ul v-else-if="detail" class="admin-records">
+                <li v-for="item in detail.lessons" :key="item.stageId + '/' + item.lessonId">
+                  <strong>{{ item.stageName }} · {{ item.lessonTitle }}</strong>
+                  <span>{{ activityNames[item.status] }}<template v-if="item.completed && item.status !== 'completed'"> · 已通关</template></span>
+                  <span v-if="item.completed" class="admin-secondary">
+                    <template v-if="item.completedTitle && item.completedTitle !== item.lessonTitle">{{ item.completedTitle }} · </template>
+                    独立答对 {{ item.independentCorrect }} 项<template v-if="item.assistedCorrect"> · 辅助答对 {{ item.assistedCorrect }} 项</template>
+                  </span>
+                </li>
+              </ul>
             </NTabPane>
             <NTabPane name="checkins" tab="打卡历史" :tab-props="detailTabProps('checkins')" id="admin-panel-checkins" role="tabpanel" aria-labelledby="admin-tab-checkins">
-              <p>连续打卡 {{ activeUser.streak }} 天</p>
+              <p>连续打卡 {{ detail?.user.streak ?? activeUser.streak }} 天</p>
               <p v-if="detailLoading" role="status">正在加载…</p>
-              <p v-else-if="!detail?.checkins.length">暂无打卡记录。</p>
-              <ul v-else class="admin-records"><li v-for="day in detail.checkins" :key="day">{{ day }}</li></ul>
+              <p v-else-if="detail && !detail.checkins.length">暂无打卡记录。</p>
+              <ul v-else-if="detail" class="admin-records"><li v-for="day in detail.checkins" :key="day">{{ day }}</li></ul>
               <NPagination v-if="detail && detail.totalCheckins > pageSize" :page="dayPage" :page-size="pageSize" :item-count="detail.totalCheckins" @update:page="page => { dayPage = page; loadDetail() }" />
             </NTabPane>
           </NTabs>
@@ -386,6 +404,7 @@ onMounted(readAccess)
 </template>
 
 <style>
+.admin-records li { overflow-wrap: anywhere; }
 .admin-shell{min-height:100vh;background:#f5f8f7;color:#213b40}.admin-topbar{min-height:66px;background:#fff;border-bottom:1px solid #dfe9e5;display:flex;align-items:center;gap:24px;padding:10px max(20px,calc((100vw - 1112px)/2))}.admin-topbar nav,.admin-identity{display:flex;align-items:center;gap:8px}.admin-identity{margin-left:auto}.admin-brand{display:flex;align-items:center;gap:10px;text-decoration:none;color:inherit;white-space:nowrap}.admin-mark{display:grid;place-items:center;width:34px;height:34px;border-radius:10px;background:#08796d;color:#fff;font-weight:700}.admin-main{max-width:1150px;margin:auto;padding:26px 20px}.admin-main>.n-alert{margin-bottom:12px}.admin-banner{position:relative;isolation:isolate;overflow:hidden;background:linear-gradient(100deg,#e1eeec,#f5efdf);border:1px solid #dfebe8;border-radius:14px;padding:23px;margin-bottom:20px}.admin-banner h1,.admin-gate h1{margin:0 0 8px;font-size:27px}.admin-banner svg{z-index:-1;position:absolute;left:auto;right:0;bottom:0;width:320px;opacity:.85}.admin-card{background:#fff;border:1px solid #e1ebe8;border-radius:12px;overflow:hidden}.admin-toolbar,.admin-pager{display:flex;flex-wrap:wrap;gap:10px;align-items:center;padding:16px}.admin-select{width:165px}.admin-filter{width:115px}.admin-search{width:min(245px,100%)}.admin-push{margin-left:auto}.admin-pager{justify-content:flex-end}.admin-secondary{display:block;color:#51666a;font-size:13px;overflow-wrap:anywhere}.admin-modal{width:min(500px,calc(100vw - 28px))}.admin-modal .n-alert,.admin-gate .n-alert{margin-bottom:14px}.admin-modal-actions{display:flex;justify-content:flex-end;gap:8px}.admin-file{display:grid;gap:8px;margin:14px 0}.admin-file input{width:100%;background:#f7faf9;border:1px dashed #afc8c4;border-radius:8px;padding:12px}.admin-import-error{max-height:200px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}.admin-drawer{max-width:100vw}.admin-details{display:grid;grid-template-columns:auto 1fr;gap:10px 20px}.admin-details dd{margin:0}.admin-records{padding:0;list-style:none}.admin-records li{display:grid;padding:12px 0;border-bottom:1px solid #e3ebe9}.admin-gate{width:min(440px,calc(100% - 28px));margin:40px auto}.admin-gate section{background:#fff;border:1px solid #e1ebe8;border-radius:14px;padding:22px}
 @media(max-width:620px){.admin-topbar{gap:10px;flex-wrap:wrap;padding:8px 12px}.admin-topbar nav{order:2;width:100%}.admin-main{padding:14px 12px}.admin-banner{padding:16px}.admin-banner svg{opacity:.3}.admin-banner h1{font-size:23px}.admin-toolbar{padding:10px}.admin-push{margin-left:0}.admin-search{width:100%}.admin-select{width:100%}}
 </style>

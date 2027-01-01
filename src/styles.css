@@ -101,6 +101,11 @@ dialog{width:min(400px,92%);text-align:center;color:inherit}dialog::backdrop{bac
 
 
 & { min-height: 100dvh; }
+&:has(.study-result) {
+  display: grid;
+  grid-template-rows: auto 1fr;
+  main { display: grid; }
+}
 .home { display: block; max-width: 850px; margin: auto; }
 .road + .stop { margin-left: 14%; }
 .hint { color: var(--teal); text-decoration: underline; text-underline-offset: .25em; padding: 10px; }

@@ -185,6 +185,21 @@ test('warmup reuses prior lesson evidence in a pinned update only when reference
   assert.equal(selectWeakness([observation({ ...previous, placement: 'warmup' }, 'correct')], context())[0].placement, undefined)
 })
 
+test('warmup checks a repeated snapshot once per request and preserves outcomes across days', () => {
+  const previous = { ...question('listen', 'a'), version: 0 }
+  const history = [observation(previous, 'correct'), observation(previous, 'incorrect', days[0])]
+  let lookups = 0
+  const ctx = { ...context(), course: () => { lookups++; return course } }
+  const pick = items => selectWarmup(items, ctx, 'hiragana', warmupCourse, 'h03', 1)
+  const selected = pick(history)
+  assert.deepEqual(selected, [{ ...previous, options: ['ka', 'a'], version: 1, placement: 'warmup' }])
+  assert.equal(lookups, 1)
+  assert.equal(previous.version, 0)
+  assert.deepEqual(pick(history.map(item => structuredClone(item))), selected)
+  assert.deepEqual(pick(history.slice(0, 1)), [])
+  assert.deepEqual(selectWarmup(history, context(['a']), 'hiragana', warmupCourse, 'h03', 1), [])
+})
+
 test('warmup API validates requests and returns only the account’s taught history for the requested lesson', async () => {
   const dataDir = await mkdtemp(join(tmpdir(), 'hiyori-warmup-'))
   const app = await createApp({ dataDir, studyDate: () => new Date(today + 'T12:00:00Z') })
@@ -211,12 +226,15 @@ test('warmup API validates requests and returns only the account’s taught hist
     assert.equal((await send(items[0], 0, 'correct')).statusCode, 200)
     assert.equal((await send(items[1], 1, 'correct')).statusCode, 200)
     assert.equal((await send(items[2], 2, 'incorrect')).statusCode, 200)
+    // A newer snapshot of the same ID uses a distractor the learner hasn't studied yet.
+    assert.equal((await send({ ...items[2], options: ['e', 'i'] }, 3, 'incorrect')).statusCode, 200)
 
     const response = await app.inject({ url: request, headers })
     assert.equal(response.statusCode, 200, response.body)
     const [picked] = response.json().questions
     assert.equal(response.json().questions.length, 1)
     assert.equal(picked.id, items[2].id)
+    assert.deepEqual(new Set(picked.options), new Set(['a', 'e']))
     assert.equal(picked.lessonId, 'h01')
     assert.equal(picked.version, 0)
     assert.equal(picked.placement, 'warmup')

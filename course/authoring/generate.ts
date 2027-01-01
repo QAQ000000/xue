@@ -83,6 +83,7 @@ function assemble(stage: Stage) {
     return key
   }
 
+  let followUp: Quiz[] = []
   for (const chapter of source) {
     const { id, title, words, input } = chapter
     const requires = order[lessons.length - 1] ? [order[lessons.length - 1]] : []
@@ -99,17 +100,22 @@ function assemble(stage: Stage) {
       known.push(...newCards)
     }
 
-    const contrast = [...new Set(chapter.contrast)].map(glyph => lookup(glyph, id))
+    const groups = chapter.contrast.split(' ').map(group => [...group].map(glyph => lookup(glyph, id)))
+    const contrast = [...new Set(groups.flat())]
+    const related = (key: string) => groups.filter(group => group.includes(key)).flat()
     const quizTargets = newCards.filter(standalone)
     if (!quizTargets.length) quizTargets.push(...contrast.filter(standalone).slice(0, 5))
     const pool = [...contrast, ...quizTargets, ...prior].filter(standalone)
-    const questions = quizTargets.slice(0, 3).map((key, i) => question(i % 2 === 0 ? 'read' : 'listen', key, pool))
+    const quiz = (mode: Quiz[0], key: string) => question(mode, key, [...related(key), ...pool])
+    const questions = quizTargets.slice(0, 3).map((key, i) => quiz(i % 2 === 0 ? 'read' : 'listen', key))
+    questions.push(...followUp)
     if (input) {
       const wordDraft = words.find(word => word[0] === input)
       assert(wordDraft, `${id} 找不到输入词 ${input}`)
       assert([...wordDraft[1]].every(hasStandalonePronunciation), `${id} 输入词包含需要连写处理的字形`)
     }
-    activities.push({ type: 'practice', seconds: input ? 80 : 40, questions, ...(input ? { optionalInput: input } : {}) })
+    const practiceSeconds = (input ? 80 : 40) + followUp.length * 8
+    activities.push({ type: 'practice', seconds: practiceSeconds, questions, ...(input ? { optionalInput: input } : {}) })
 
     const remaining = outline.minutesPerLesson * 60 - activities.reduce((sum, activity) => sum + activity.seconds, 0) - 30
     const wordSeconds = Math.min(58, Math.floor((remaining - 110) / words.length))
@@ -121,16 +127,40 @@ function assemble(stage: Stage) {
       if (knowledge.words[word]) assert.deepEqual(knowledge.words[word], entry, `${id} 重复使用的词条定义不同`)
       else knowledge.words[word] = entry
       activities.push({ type: 'word', seconds: wordSeconds, word, prompt, answer, answerIndex,
-        choices: choices(answer, [...glyphIds, ...contrast, ...pool]) })
+        choices: choices(answer, [...related(answer), ...glyphIds, ...contrast, ...pool]) })
     }
-    const challenge = quizTargets.map((key, i) => question(i % 2 === 0 ? 'listen' : 'read', key, pool))
-    const repeat = quizTargets.length <= 5 ? quizTargets : quizTargets.filter((_, i) => i % 2 === 0).slice(0, 2)
-    challenge.push(...repeat.map(key => question(quizTargets.indexOf(key) % 2 === 0 ? 'read' : 'listen', key, pool)))
+    const challenge = quizTargets.map((key, i) => quiz(i % 2 === 0 ? 'listen' : 'read', key))
+    // Keep existing repeats. Defer missing directions to fixed practice, never a replaceable warmup.
+    followUp = []
+    for (const [i, key] of quizTargets.entries()) {
+      const reverse = i % 2 === 0 ? 'read' : 'listen'
+      if (quizTargets.length <= 5 || i === 0 || i === 2) challenge.push(quiz(reverse, key))
+      else if (!questions.some(([kind, target]) => kind === reverse && target === key)) followUp.push(quiz(reverse, key))
+    }
     activities.push({ type: 'challenge', seconds: remaining - wordSeconds * words.length, questions: challenge })
     activities.push({ type: 'summary', seconds: 30 })
     lessons.push({ id, title, requires, activities })
   }
+  assert.equal(followUp.length, 0, '最后一关仍有未安排的反向题')
   return { knowledge, lessons }
+}
+
+function checkCoverage(course: Course) {
+  const tested = course.lessons.flatMap(lesson => lesson.activities.flatMap(activity =>
+    'questions' in activity && activity.type !== 'review' ? activity.questions.map(q => ({ lesson: lesson.id, q })) : []))
+  const cards = Object.entries(course.kana).filter(([, [glyph]]) => hasStandalonePronunciation(glyph))
+  const rows = cards.map(([key, [glyph]]) => {
+    const matches = tested.filter(({ q }) => q[1] === key)
+    const lessons = (mode: Quiz[0]) => [...new Set(matches.filter(({ q }) => q[0] === mode).map(item => item.lesson))]
+    const listening = lessons('listen')
+    const reading = lessons('read')
+    assert(listening.length && reading.length, `「${glyph}」缺少${listening.length ? '看字选读音' : '听音选字'}`)
+    const choices = new Set(matches.map(({ lesson, q }) =>
+      lesson + ' ' + q.slice(2).filter(item => item !== key).map(item => course.kana[item][0]).sort().join('／')))
+    return [glyph, listening.join(','), reading.join(','), [...choices].join('、')].join('\t')
+  })
+  console.log(`听辨与认读均覆盖 ${rows.length}/${cards.length} 张可独立发音的字卡`)
+  return ['字形\t听音选字\t看字选读音\t同题干扰项'].concat(rows).join('\n') + '\n'
 }
 
 async function createStage(root: string, stage: Stage) {
@@ -152,6 +182,8 @@ async function createStage(root: string, stage: Stage) {
   const { course } = await readCoursePackage(directory)
   if (stage === 'hiragana') assertCompatible(pilot, course)
   console.log(`${manifest.title}：${course.lessons.length} 关，每关 ${manifest.minutesPerLesson} 分钟，${Object.keys(course.kana).length} 张字卡，${Object.keys(course.words).length} 个词条`)
+  const coverage = checkCoverage(course)
+  if (option === '--out') await writeFile(path.join(root, stage + '-coverage.tsv'), coverage)
 }
 
 const [option, output] = process.argv.slice(2)

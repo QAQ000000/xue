@@ -199,16 +199,25 @@ export function selectWarmup(evidence: readonly WeaknessEvidence[], context: Con
   if (index <= 0) return []
   const earlier = new Set(course.lessons.slice(0, index).map(lesson => lesson.id))
   const known = knowledgeBeforeLesson(course, lessonId, context.known(stageId))
-  const eligible = evidence.flatMap(item => {
-    const { question } = item
-    if (question.stageId !== stageId || !earlier.has(question.lessonId) || question.version > course.version) return []
+  function pin(question: StudyQuestion) {
+    if (question.stageId !== stageId || !earlier.has(question.lessonId) || question.version > course.version) return null
     if (question.version !== course.version) {
       const historical = context.course(question)
-      if (!historical || !reviewContentMatches(question, historical, course)) return []
+      if (!historical || !reviewContentMatches(question, historical, course)) return null
+      question = { ...question, version: course.version }
     }
-    const pinned = { ...question, version: course.version }
-    return validWarmupQuestion(pinned, course, known) ? [{ ...item, question: pinned }] : []
-  })
+    return validWarmupQuestion(question, course, known) ? question : null
+  }
+  const checked = new Map<StudyQuestion, StudyQuestion | null>()
+  const eligible: WeaknessEvidence[] = []
+  for (const item of evidence) {
+    let pinned = checked.get(item.question)
+    if (pinned === undefined) {
+      pinned = pin(item.question)
+      checked.set(item.question, pinned)
+    }
+    if (pinned) eligible.push(pinned === item.question ? item : { ...item, question: pinned })
+  }
   return selectWeakness(eligible, {
     ...context, known: () => known, course: () => course,
     warmup: { slots: Math.min(slots, 3), previousLessonId: course.lessons[index - 1].id },
@@ -240,7 +249,16 @@ function weaknessData(store: AppDb, userId: number, today: string, stageId?: str
       return courses.get(key)
     },
   }
-  const evidence = rows.map(row => ({ ...row, question: JSON.parse(row.question) as StudyQuestion, immediateRetry: Boolean(row.immediateRetry) }))
+  // Share only identical snapshots within this request. The same ID may have different choices or versions.
+  const snapshots = new Map<string, StudyQuestion>()
+  const evidence = rows.map(row => {
+    let question = snapshots.get(row.question)
+    if (!question) {
+      question = JSON.parse(row.question) as StudyQuestion
+      snapshots.set(row.question, question)
+    }
+    return { ...row, question, immediateRetry: Boolean(row.immediateRetry) }
+  })
   return { evidence, context }
 }
 

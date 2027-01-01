@@ -3,6 +3,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { test } from 'node:test'
+import Database from 'better-sqlite3'
 import { tsImport } from 'tsx/esm/api'
 
 const { createApp } = await tsImport('../server/src/app.ts', import.meta.url)
@@ -52,10 +53,22 @@ test('accounts, course administration and learning records survive a server rest
     const invalid = await request('PUT', '/api/progress/unknown', { completed: true }, learner)
     assert.equal(invalid.statusCode, 404)
     const event = { lessonId: 'h01', activityType: 'trace', correct: true, usedHint: true, knowledgeIds: ['a'], eventId: 'h01:trace:a', version: 0 }
+    for (const eventId of [undefined, '', '   ']) {
+      const missing = await request('POST', '/api/events', { ...event, eventId }, learner)
+      assert.equal(missing.statusCode, 400)
+      assert.deepEqual(missing.json(), { error: 'invalid_event' })
+    }
+    assert.deepEqual((await request('GET', '/api/me', undefined, learner)).json().checkins, [])
     const invalidKnowledge = await request('POST', '/api/events', { ...event, knowledgeIds: ['unavailable'] }, learner)
     assert.equal(invalidKnowledge.statusCode, 400)
     assert.equal((await request('POST', '/api/events', event, learner)).statusCode, 200)
     assert.equal((await request('POST', '/api/events', { ...event, knowledgeIds: ['i'] }, learner)).statusCode, 200)
+    assert.equal((await request('POST', '/api/events', { ...event, eventId: 'h01:trace:a:2' }, learner)).statusCode, 200)
+    const records = new Database(path.join(dataDir, 'hiyori.sqlite'), { readonly: true })
+    try {
+      assert.deepEqual(records.prepare('SELECT event_id FROM study_events WHERE user_id=? ORDER BY id').pluck().all(user.id),
+        ['h01:trace:a', 'h01:trace:a:2'])
+    } finally { records.close() }
     const completion = await request('PUT', '/api/progress/h01', {
       completed: true, independentCorrect: 5, assistedCorrect: 2, session: null, version: 0,
     }, learner)

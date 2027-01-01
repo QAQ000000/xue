@@ -12,8 +12,17 @@ export function leadingReviews(lesson: Lesson) {
   return questions
 }
 
+const readingReplacement = 'read-instead:'
+
+// Keep the listening item's mistakes and mastery separate from its visual replacement.
+export function replaceListening(question: StudyQuestion): StudyQuestion {
+  if (question.kind !== 'listen') return question
+  return { ...question, kind: 'read', id: readingReplacement + question.id }
+}
+
 export function matchesReview(question: StudyQuestion, [kind, target, ...options]: ReturnType<typeof leadingReviews>[number]) {
-  return question.kind === kind && question.target === target &&
+  const replaced = kind === 'listen' && question.kind === 'read' && question.id.startsWith(readingReplacement)
+  return (question.kind === kind || replaced) && question.target === target &&
     question.options?.length === options.length && options.every(option => question.options?.includes(option))
 }
 

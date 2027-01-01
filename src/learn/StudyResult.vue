@@ -82,14 +82,14 @@ onBeforeUnmount(() => {
       <h1 id="result-title" ref="heading" tabindex="-1">{{ title }}</h1>
       <dl class="metrics">
         <div class="metric gold">
-            <dt aria-label="完成题目，按学习活动数量计算">完成题目 <small aria-hidden="true">· 活动</small></dt>
+          <dt aria-label="完成题目，按学习活动数量计算">完成题目 <small aria-hidden="true">活动</small></dt>
           <dd>
             <svg viewBox="0 0 28 28" aria-hidden="true"><path d="m14 2 3.5 7.4 8.2 1.2-5.8 5.7 1.4 8.2-7.3-3.9-7.3 3.9 1.4-8.2-5.8-5.7 8.2-1.2Z" fill="currentColor"/></svg>
             <strong :aria-label="String(stats.assessed)">{{ Math.round(stats.assessed * progress) }}</strong>
           </dd>
         </div>
         <div class="metric green">
-            <dt aria-label="首次正确率，按实际考核项计算，跳过会计入未正确项">首次正确率 <small aria-hidden="true">· 考核项</small></dt>
+          <dt aria-label="首次正确率，按实际考核项计算，跳过会计入未正确项">首次正确率 <small aria-hidden="true">考核项</small></dt>
           <dd>
             <svg viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M23 13a10 10 0 1 1-8-9M18.5 13a5 5 0 1 1-4-4M14 14l7-7m0 0V3m0 4h4"/></svg>
             <strong :aria-label="accuracy === null ? '无考核题' : `${accuracy}%`">{{ accuracy === null ? '—' : `${Math.round(accuracy * progress)}%` }}</strong>
@@ -110,7 +110,7 @@ onBeforeUnmount(() => {
 
     <div class="result-actions">
       <button v-if="next" type="button" class="primary" :disabled="busy" @click="emit('next')">继续下一关</button>
-      <button type="button" :class="next ? 'return-link' : 'primary'" @click="emit('back')">{{ back }}</button>
+      <button type="button" :disabled="busy" :class="next ? 'return-link' : 'primary'" @click="emit('back')">{{ back }}</button>
     </div>
 
     <dialog ref="sheet" class="result-sheet" aria-labelledby="detail-title" @click.self="sheet?.close()">
@@ -133,20 +133,34 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-.study-result { --paper: #f8fbf6; --dock-space: 128px; min-height: 100dvh; display: grid; align-content: safe center; background: var(--paper); padding: max(22px, env(safe-area-inset-top)) max(14px, env(safe-area-inset-right)) calc(var(--dock-space) + env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left)); }
-.result-content { width: min(100%, 510px); margin-inline: auto; text-align: center; }
-.mascot { width: min(100%, 390px); height: clamp(176px, 34dvh, 298px); margin-inline: auto; }
+.study-result { --paper: #f8fbf6; --bottom: var(--dock, env(safe-area-inset-bottom, 0px)); display: flex; flex-direction: column; background: var(--paper); padding-bottom: var(--bottom); }
+.result-content { flex: 1; display: flex; flex-direction: column; justify-content: center; width: min(100%, 538px); margin-inline: auto; padding: 8px max(14px, env(safe-area-inset-right)) 8px max(14px, env(safe-area-inset-left)); text-align: center; }
+.mascot { position: relative; flex: 1 0 76px; width: min(100%, 390px); max-height: min(34dvh, 298px); margin-inline: auto; }
+.mascot > svg { position: absolute; inset: 0; }
 .study-result h1 { margin: 2px 0 clamp(18px, 4dvh, 30px); color: #145e4e; font-size: clamp(28px, 6vw, 46px); font-weight: 900; letter-spacing: .035em; outline: none; }
 .metrics { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: clamp(6px, 2.3vw, 14px); margin: 0; }
-.metric { --deep: #865100; --tint: #ffe3a1; --edge: #e8b958; overflow: hidden; background: var(--tint); border: 2px solid var(--edge); border-radius: 17px; box-shadow: 0 3px var(--edge); color: var(--deep); }
+.metric { --deep: #865100; --tint: #ffe3a1; --edge: #e8b958; display: flex; flex-direction: column; overflow: hidden; background: var(--tint); border: 2px solid var(--edge); border-radius: 17px; box-shadow: 0 3px var(--edge); color: var(--deep); }
 .metric.green { --deep: #086b56; --tint: #c8eedc; --edge: #7fc6a5; }
 .metric.blue { --deep: #176385; --tint: #d4ebf8; --edge: #8bc1df; }
-.metric dt { padding: 7px 1px 6px; font-size: clamp(12px, 3.45vw, 16px); font-weight: 800; white-space: nowrap; }
+.metric dt { margin-block: auto; padding: 7px 1px 6px; font-size: clamp(12px, 3.45vw, 16px); line-height: 1.3; font-weight: 800; }
+.metric dt small { display: inline-block; font-size: max(12px, .85em); font-weight: 500; color: inherit; }
+.metric dt small::before { content: '· '; }
+@media (max-width: 480px) {
+  .metric dt small { display: block; }
+  .metric dt small::before { content: '按'; }
+}
 .metric dd { margin: 0; border-radius: 11px 11px 0 0; background: #fff; min-height: clamp(75px, 12dvh, 104px); display: grid; justify-items: center; align-content: center; gap: 2px; padding: 8px 0; }
 .metric svg { width: clamp(22px, 4vw, 29px); height: auto; }
 .metric strong { font-size: clamp(23px, 6vw, 34px); font-weight: 900; font-variant-numeric: tabular-nums; line-height: 1.12; }
-.details-button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; margin-top: 13px; color: var(--teal); min-height: 44px; padding-inline: 10px; }
-.result-actions { position: fixed; inset: auto 0 0; display: grid; justify-items: stretch; gap: 2px; padding: 12px max(14px, env(safe-area-inset-right)) calc(11px + env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left)); background: var(--paper); border-top: 1px solid #deebe2; }
+.details-button { align-self: center; display: inline-flex; align-items: center; justify-content: center; gap: 6px; margin-top: 13px; color: var(--teal); min-height: 44px; padding-inline: 10px; }
+@media (max-height: 660px) {
+  .study-result h1 { font-size: 26px; margin-bottom: 12px; }
+  .metric dd { min-height: 64px; padding-block: 4px; }
+  .metric svg { width: 22px; }
+  .metric strong { font-size: 23px; }
+  .details-button { margin-top: 6px; }
+}
+.result-actions { position: sticky; bottom: var(--bottom); display: grid; gap: 2px; padding: 12px max(14px, env(safe-area-inset-right)) 11px max(14px, env(safe-area-inset-left)); background: var(--paper); border-top: 1px solid #deebe2; }
 .result-actions button { width: min(100%, 510px); margin-inline: auto; min-height: 44px; }
 .result-actions .primary { min-height: 49px; font-size: 17px; }
 .result-actions .return-link { color: var(--teal); }
@@ -168,5 +182,4 @@ onBeforeUnmount(() => {
 .arriving .metric:nth-child(2) { animation-delay: 1.15s; }
 .arriving .metric:nth-child(3) { animation-delay: 1.3s; }
 @keyframes result-enter { from { opacity: 0; transform: translateY(9px) scale(.95); } to { opacity: 1; transform: none; } }
-@media (max-height: 560px) { .mascot { height: 148px; } }
 </style>
