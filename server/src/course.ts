@@ -1,6 +1,6 @@
-import { mkdir, mkdtemp, rename, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { readFileSync } from 'node:fs'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import path from 'node:path'
 import type { FastifyInstance, preHandlerAsyncHookHandler } from 'fastify'
 import { fromBufferPromise } from 'yauzl'
@@ -73,39 +73,84 @@ async function extractZip(buffer: Buffer, directory: string) {
   }
 }
 
-async function installPackage(store: AppDb, id: string, zip: Buffer) {
-  const coursesRoot = path.join(store.dataDir, 'courses')
-  await mkdir(coursesRoot, { recursive: true })
+type PackageInput = { id: string; zip: Buffer }
+
+async function preparePackage(coursesRoot: string, { id, zip }: PackageInput) {
   const temp = await mkdtemp(path.join(coursesRoot, '.incoming-'))
-  let installed: string | undefined
-  let activated = false
   try {
     await extractZip(zip, temp)
     const { manifest, course, files } = await readCoursePackage(temp)
     const digest = await packageDigest(temp, files)
     const folder = randomUUID()
-    installed = path.join(coursesRoot, folder)
-    await rename(temp, installed)
-    const result = store.sqlite.transaction(() => {
-      const stage = stageRecord(store, id)
-      if (!stage) throw new PackageError('目标阶段不存在')
-      if (manifest.stageId !== id || manifest.gradeId !== stage.grade_id) throw new PackageError('课程包目标年级或阶段不匹配')
-      const old = storedPackage(store, id, stage.version)
-      if (old?.digest === digest) return { status: 'unchanged', version: stage.version }
-      if (course.version <= stage.version) throw new PackageError('更新包版本号必须高于当前版本')
-      const current = getCourse(store, id)
-      if (current) assertCompatible(current, course)
-      const at = new Date().toISOString()
-      store.sqlite.prepare('INSERT INTO course_packages (stage_id, version, directory, digest, content) VALUES (?, ?, ?, ?, ?)').run(id, course.version, folder, digest, JSON.stringify(course))
-      store.sqlite.prepare('UPDATE course_stages SET package_path = ?, version = ?, lesson_count = ?, imported_at = ? WHERE id = ?').run(folder, course.version, course.lessons.length, at, id)
-      return { status: 'imported', version: course.version }
-    }).immediate()
-    activated = result.status === 'imported'
-    return result
-  } finally {
+    await rename(temp, path.join(coursesRoot, folder))
+    return { id, folder, manifest, course, digest }
+  } catch (error) {
     await rm(temp, { recursive: true, force: true }).catch(() => undefined)
-    if (installed && !activated) await rm(installed, { recursive: true, force: true }).catch(() => undefined)
+    throw error
   }
+}
+
+type PreparedPackage = Awaited<ReturnType<typeof preparePackage>>
+
+function activatePackage(store: AppDb, { id, folder, manifest, course, digest }: PreparedPackage) {
+  const stage = stageRecord(store, id)
+  if (!stage) throw new PackageError('目标阶段不存在')
+  if (manifest.stageId !== id || manifest.gradeId !== stage.grade_id) throw new PackageError('课程包目标年级或阶段不匹配')
+  const old = storedPackage(store, id, stage.version)
+  if (old?.digest === digest) return { status: 'unchanged', version: stage.version }
+  if (course.version <= stage.version) throw new PackageError('更新包版本号必须高于当前版本')
+  const current = getCourse(store, id)
+  if (current) assertCompatible(current, course)
+  const at = new Date().toISOString()
+  store.sqlite.prepare('INSERT INTO course_packages (stage_id, version, directory, digest, content) VALUES (?, ?, ?, ?, ?)').run(id, course.version, folder, digest, JSON.stringify(course))
+  store.sqlite.prepare('UPDATE course_stages SET package_path = ?, version = ?, lesson_count = ?, imported_at = ? WHERE id = ?').run(folder, course.version, course.lessons.length, at, id)
+  return { status: 'imported', version: course.version }
+}
+
+async function installPackages(store: AppDb, inputs: PackageInput[], initialize = false) {
+  const root = path.join(store.dataDir, 'courses')
+  await mkdir(root, { recursive: true })
+  const prepared: PreparedPackage[] = []
+  let results: { status: string; version: number }[] = []
+  try {
+    for (const input of inputs) prepared.push(await preparePackage(root, input))
+    // Both stages become visible together. Another process may have initialized the database during extraction.
+    results = store.sqlite.transaction(() => {
+      if (initialize && !canInitialize(store)) return []
+      return prepared.map(item => activatePackage(store, item))
+    }).immediate()
+    return results
+  } finally {
+    for (const [i, item] of prepared.entries()) {
+      if (results[i]?.status !== 'imported') {
+        await rm(path.join(root, item.folder), { recursive: true, force: true }).catch(() => undefined)
+      }
+    }
+  }
+}
+
+function canInitialize(store: AppDb) {
+  return Boolean(store.sqlite.prepare(`
+    SELECT 1 WHERE NOT EXISTS (SELECT 1 FROM course_packages)
+      AND NOT EXISTS (SELECT 1 FROM users WHERE role = 'user')
+      AND NOT EXISTS (SELECT 1 FROM course_stages WHERE version <> 0)
+      AND (SELECT COUNT(*) FROM course_stages WHERE grade_id = 'year1' AND id IN ('hiragana', 'katakana')) = 2
+  `).get())
+}
+
+const bundledCourses = [
+  { id: 'hiragana', file: 'year1-hiragana-v2.zip', sha256: 'f2c6bde82e31ddbfafda98023d0a9861055cc5b1e1f989611fb081ba47950a1d' },
+  { id: 'katakana', file: 'year1-katakana-v1.zip', sha256: 'babff8756b9fa30c93a0e0775e02d0ac9fc024fce6fd675d805573cb0235c9e8' },
+]
+
+export async function installBundledCourses(store: AppDb, directory: string) {
+  if (!canInitialize(store)) return
+  const inputs = await Promise.all(bundledCourses.map(async ({ id, file, sha256 }) => {
+    const zip = await readFile(path.join(directory, file))
+    if (createHash('sha256').update(zip).digest('hex') !== sha256) throw new PackageError('内置课程包校验失败：' + file)
+    return { id, zip }
+  }))
+  await installPackages(store, inputs, true)
 }
 
 export function registerCourseRoutes(app: FastifyInstance, store: AppDb, requireAdmin: preHandlerAsyncHookHandler) {
@@ -140,7 +185,8 @@ export function registerCourseRoutes(app: FastifyInstance, store: AppDb, require
   app.post<{ Params: { id: string }; Body: Buffer }>('/api/admin/stages/:id/import', { onRequest: requireAdmin, bodyLimit: limit.zip }, async (request, reply) => {
     if (!Buffer.isBuffer(request.body) || !stableId.safeParse(request.params.id).success) return reply.code(400).send({ error: 'invalid_package', message: '请选择 ZIP 课程包' })
     try {
-      return await installPackage(store, request.params.id, request.body)
+      const [result] = await installPackages(store, [{ id: request.params.id, zip: request.body }])
+      return result
     } catch (error) {
       if (error instanceof PackageError) return reply.code(400).send({ error: 'invalid_package', message: error.message })
       throw error

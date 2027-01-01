@@ -4,7 +4,7 @@ import Fastify from 'fastify'
 import fastifyStatic from '@fastify/static'
 import { registerAdmin } from './admin.js'
 import { registerAuth, requireAdmin, type AuthOptions } from './auth.js'
-import { registerCourseRoutes } from './course.js'
+import { installBundledCourses, registerCourseRoutes } from './course.js'
 import { createDb } from './db.js'
 import { registerStudy } from './study.js'
 import { registerWeakness } from './weakness.js'
@@ -12,6 +12,7 @@ import { createStudyCalendar, registerLearning } from './learning.js'
 
 type AppOptions = AuthOptions & {
   dataDir?: string
+  bundledCourseDir?: string
   studyTimeZone?: string
   studyDate?: () => Date
   publicDir?: string
@@ -28,6 +29,7 @@ export async function createApp(options: AppOptions = {}) {
     app.get('/api', async () => ({ service: 'hiyori' }))
     app.get('/api/health', async () => ({ ok: true, service: 'hiyori' }))
     registerCourseRoutes(app, store, requireAdmin)
+    if (options.bundledCourseDir) await installBundledCourses(store, options.bundledCourseDir)
     registerLearning(app, store, today)
     registerStudy(app, store, today)
     registerWeakness(app, store, today)

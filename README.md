@@ -1,12 +1,22 @@
 # 日和
 
-日和是面向中文母语初学者的日语学习应用。首次启动内置平假名「あ行」「か行」两关。注册账号后可以跨设备续学、查看本周打卡和练习已学假名。内置样关的讲解和录音仍在试行阶段。
+日和是面向中文母语初学者的日语学习应用。首次启动自动载入平假名、片假名各 17 关和 230 项发音。打开首页，用「学习阶段」切换课程。注册后可以跨设备续学、查看本周打卡和复习错题。
 
 ## 用 Docker Compose 启动
 
-1. 将 `.env.example` 复制为 `.env`。填入 `ADMIN_USERNAME` 和 `ADMIN_PASSWORD`，首次创建管理员时密码需至少 12 个字符。两项都留空时只启动学习端与接口。
-2. 在仓库根目录运行 `docker compose up -d`。
-3. 默认访问 [学习端](http://localhost:3000/)、[管理后台](http://localhost:3000/admin) 或 [健康检查](http://localhost:3000/api/health)。
+安装 Docker 和 Compose 后运行以下命令。已下载源码时，直接在项目根目录执行最后一条。
+
+```sh
+git clone https://github.com/QAQ000000/xue.git
+cd xue
+docker compose up -d --build
+```
+
+打开[学习端](http://localhost:3000/)，在「我的」注册账号即可开始。首次构建需下载依赖，之后课程及发音均从本地读取。学习端无需配置管理员或手动导入 ZIP。
+
+需要[管理后台](http://localhost:3000/admin)时，将 `.env.example` 复制为 `.env`，填写 `ADMIN_USERNAME` 和 `ADMIN_PASSWORD`，再运行 `docker compose up -d`。首次创建管理员时密码需至少 12 个字符。[健康检查](http://localhost:3000/api/health)
+
+**已有实例**　检测到学员或已导入的课程时，启动不会自动更换课程。若仍使用两关样课，可从[内置课程包](course/bundled/)下载两个 ZIP，在后台按阶段分别导入。请保留原数据目录，旧会话会继续使用原版本。
 
 更改 `PORT` 可调整宿主机端口。首次建好的管理员账号存放在数据库中，后续启动不会重置密码。学习日历默认使用 `Asia/Shanghai`，可通过 `LEARNING_TIME_ZONE` 调整。通过 HTTPS 反向代理提供服务时，将 `APP_ORIGIN` 设为外部访问源，如 `https://study.example.com`，并设 `SECURE_COOKIES=1`。本地 HTTP 试玩可留空这两项。所有页面和接口由同一 Fastify 服务提供。
 

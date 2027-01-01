@@ -1,16 +1,97 @@
 import assert from 'node:assert/strict'
-import { cp, mkdir, mkdtemp, readFile, rm } from 'node:fs/promises'
+import { cp, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { test } from 'node:test'
 import { tsImport } from 'tsx/esm/api'
 import { ZipFile } from 'yazl'
+import Database from 'better-sqlite3'
 
 const { createApp } = await tsImport('../server/src/app.ts', import.meta.url)
 const { newRun, nextQuestion, recordOutcome } = await tsImport('../src/learn/study-run.ts', import.meta.url)
 const { studyQuestions } = await tsImport('../src/learn/study-questions.ts', import.meta.url)
 const credentials = { username: 'maintainer', password: 'package-test-phrase-24' }
 const pilotPath = new URL('../course/pilot.json', import.meta.url)
+const bundledCourseDir = path.resolve('course/bundled')
+
+test('bundled courses start with 34 lessons and local audio, and install only once', async t => {
+  const dataDir = await mkdtemp(path.join(tmpdir(), 'hiyori-bundled-'))
+  let app
+  t.after(async () => {
+    await app?.close()
+    await rm(dataDir, { recursive: true, force: true })
+  })
+  app = await createApp({ dataDir, bundledCourseDir })
+  const catalog = (await app.inject('/api/courses')).json()
+  const stages = catalog.grades[0].stages
+  assert.deepEqual(stages.map(s => [s.id, s.version, s.lessonCount]), [['hiragana', 2, 17], ['katakana', 1, 17]])
+  for (const stage of stages) {
+    const course = (await app.inject('/api/courses/' + stage.id)).json()
+    assert.equal(course.lessons.length, 17)
+    const audio = Object.values(course.assets)
+    assert.equal(audio.length, stage.id === 'hiragana' ? 119 : 111)
+    for (const url of audio) {
+      assert.ok(url.startsWith('/api/course-media/' + stage.id + '/' + stage.version + '/'))
+      const response = await app.inject(url)
+      assert.equal(response.statusCode, 200)
+      assert.match(response.headers['content-type'], /^audio\/mpeg/)
+      assert.ok(response.rawPayload.length > 0)
+    }
+  }
+  const folders = await readdir(path.join(dataDir, 'courses'))
+  assert.equal(folders.length, 2)
+  await app.close()
+  app = await createApp({ dataDir, bundledCourseDir: path.join(dataDir, 'missing') })
+  assert.deepEqual((await app.inject('/api/courses')).json(), catalog)
+  assert.deepEqual(await readdir(path.join(dataDir, 'courses')), folders)
+})
+
+test('a failed bundled install leaves both stages empty and can be retried', async t => {
+  const dataDir = await mkdtemp(path.join(tmpdir(), 'hiyori-retry-'))
+  t.after(() => rm(dataDir, { recursive: true, force: true }))
+  const invalid = path.join(dataDir, 'invalid')
+  await cp(bundledCourseDir, invalid, { recursive: true })
+  await writeFile(path.join(invalid, 'year1-katakana-v1.zip'), 'corrupt')
+  await assert.rejects(createApp({ dataDir, bundledCourseDir: invalid }), /内置课程包校验失败/)
+  const db = new Database(path.join(dataDir, 'hiyori.sqlite'))
+  try {
+    db.exec(`CREATE TRIGGER reject_second BEFORE INSERT ON course_packages
+      WHEN NEW.stage_id = 'katakana' BEGIN SELECT RAISE(ABORT, 'second stage failed'); END`)
+    await assert.rejects(createApp({ dataDir, bundledCourseDir }), /second stage failed/)
+    assert.equal(db.prepare('SELECT COUNT(*) FROM course_packages').pluck().get(), 0)
+    assert.equal(db.prepare('SELECT MAX(version) FROM course_stages').pluck().get(), 0)
+    assert.deepEqual(await readdir(path.join(dataDir, 'courses')), [])
+    db.exec('DROP TRIGGER reject_second')
+  } finally { db.close() }
+  const app = await createApp({ dataDir, bundledCourseDir })
+  try {
+    assert.equal((await app.inject('/api/courses')).json().grades[0].stages.length, 2)
+  } finally { await app.close() }
+})
+
+test('a learner on the pilot keeps the old course and session when bundles become available', async t => {
+  const dataDir = await mkdtemp(path.join(tmpdir(), 'hiyori-pilot-'))
+  let app
+  t.after(async () => {
+    await app?.close()
+    await rm(dataDir, { recursive: true, force: true })
+  })
+  app = await createApp({ dataDir })
+  const learner = await app.inject({ method: 'POST', url: '/api/auth/register',
+    payload: { username: 'pilot', password: 'pilot-student-01', nickname: '学员' } })
+  assert.equal(learner.statusCode, 201)
+  const headers = { cookie: learner.headers['set-cookie'].split(';')[0] }
+  const before = (await app.inject('/api/courses')).json()
+  const session = newRun(studyQuestions([{ kind: 'trace', key: 'a' }], 'hiragana', 'h01', 0), 'lesson')
+  const scope = 'lesson:hiragana:h01'
+  const saved = await app.inject({ method: 'PUT', url: '/api/study/session', headers,
+    payload: { scope, revision: 0, mutationId: 'start', session } })
+  assert.equal(saved.statusCode, 200)
+  await app.close()
+  app = await createApp({ dataDir, bundledCourseDir })
+  assert.deepEqual((await app.inject('/api/courses')).json(), before)
+  assert.deepEqual((await app.inject({ url: '/api/study/session?scope=' + scope, headers })).json(), saved.json())
+})
 
 async function packageFixture(version, arrange = () => {}) {
   const pilot = JSON.parse(await readFile(pilotPath, 'utf8'))
@@ -216,7 +297,8 @@ test('ZIP imports activate an intact edition and backups restore data and old as
     await mkdir(backup)
     await cp(dataDir, backup, { recursive: true })
     await cp(backup, restored, { recursive: true })
-    app = await createApp({ dataDir: restored })
+    app = await createApp({ dataDir: restored, bundledCourseDir })
+    assert.equal((await app.inject('/api/courses/katakana')).statusCode, 404)
     const restoredAdmin = await app.inject({ url: '/api/me', headers: { cookie } })
     assert.equal(restoredAdmin.json().role, 'admin')
     assert.deepEqual(await read(prior.assets['trace/a']), { paths: ['M1 1L30 30'] })

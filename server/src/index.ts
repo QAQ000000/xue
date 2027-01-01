@@ -4,6 +4,7 @@ import { createApp } from './app.js'
 if (fs.existsSync('.env')) process.loadEnvFile('.env')
 
 const app = await createApp({
+  bundledCourseDir: 'course/bundled',
   logger: true,
   adminUsername: process.env.ADMIN_USERNAME,
   adminPassword: process.env.ADMIN_PASSWORD,
